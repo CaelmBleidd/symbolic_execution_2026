@@ -43,14 +43,14 @@ func (b *Builder) ParseAndBuildSSA(source string, funcName string) (*ssa.Functio
 	conf := &types.Config{
 		Importer: importer.Default(),
 	}
-	// // 2. Создание SSA программы
+	// 2. Создание SSA программы
 	ssaPkg, _, err := ssautil.BuildPackage(conf, b.fset, pkg, []*ast.File{file}, ssa.InstantiateGenerics)
 
 	if err != nil {
 		return nil, err
 	}
 
-	// // 3. Поиск нужной функции по имени
+	// 3. Поиск нужной функции по имени
 	ssaFunc := ssaPkg.Func(funcName)
 
 	if ssaFunc == nil {
@@ -58,10 +58,4 @@ func (b *Builder) ParseAndBuildSSA(source string, funcName string) (*ssa.Functio
 	}
 
 	return ssaFunc, nil
-
-	// Подсказки:
-	// - Используйте parser.ParseFile для парсинга
-	// - Создайте packages.Config и загрузите пакет
-	// - Используйте ssautil.CreateProgram для создания SSA
-	// - Найдите функцию в SSA программе
 }
