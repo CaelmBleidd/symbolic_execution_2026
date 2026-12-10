@@ -29,3 +29,12 @@ type RandomPathSelector struct{}
 func (random *RandomPathSelector) CalculatePriority(interpreter Interpreter) int {
 	return rand.Int()
 }
+
+// This selecor prioritizes states with the fewest executed SSA instructions
+type ShortestPathSelector struct{}
+
+func (selector *ShortestPathSelector) CalculatePriority(
+	interpreter Interpreter,
+) int {
+	return -interpreter.Steps
+}
