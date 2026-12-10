@@ -141,6 +141,9 @@ func (interpreter *Interpreter) interpretDynamically(element ssa.Instruction) []
 	case *ssa.BinOp:
 		return interpreter.interpretBinaryOperation(instr)
 
+	case *ssa.UnOp:
+		return interpreter.interpretUnaryOperation(instr)
+
 	case *ssa.Jump:
 		interpreter.jump(instr.Block().Succs[0])
 
@@ -222,6 +225,16 @@ func (interpreter *Interpreter) interpretBinaryOperation(instr *ssa.BinOp) []Int
 		)
 	}
 
+	if left.Type() == symbolic.BoolType &&
+		right.Type() == symbolic.BoolType {
+
+		return interpreter.interpretBooleanBinaryOperation(
+			instr,
+			left,
+			right,
+		)
+	}
+
 	if left.Type() != symbolic.IntType ||
 		right.Type() != symbolic.IntType {
 		return interpreter.stop(
@@ -230,26 +243,189 @@ func (interpreter *Interpreter) interpretBinaryOperation(instr *ssa.BinOp) []Int
 		)
 	}
 
-	var op symbolic.BinaryOperator
+	op, ok := resolveBinaryOperator(instr.Op)
 
-	switch instr.Op {
-	case token.ADD:
-		op = symbolic.ADD
-
-	case token.SUB:
-		op = symbolic.SUB
-
-	case token.MUL:
-		op = symbolic.MUL
-
-	default:
+	if !ok {
 		return interpreter.stop(
 			StatusUnsupported,
-			fmt.Sprintf("unsupported operator: %s", instr.Op),
+			fmt.Sprintf("unsupported binary operator: %s", instr.Op),
 		)
 	}
 
 	result := symbolic.NewBinaryOperation(left, right, op)
+
+	frame := interpreter.currentFrame()
+	frame.LocalMemory[instr.Name()] = result
+
+	interpreter.advance()
+
+	return []Interpreter{*interpreter}
+}
+
+func resolveBinaryOperator(
+	op token.Token,
+) (symbolic.BinaryOperator, bool) {
+
+	switch op {
+
+	case token.ADD:
+		return symbolic.ADD, true
+
+	case token.SUB:
+		return symbolic.SUB, true
+
+	case token.MUL:
+		return symbolic.MUL, true
+
+	case token.EQL:
+		return symbolic.EQ, true
+
+	case token.NEQ:
+		return symbolic.NE, true
+
+	case token.LSS:
+		return symbolic.LT, true
+
+	case token.LEQ:
+		return symbolic.LE, true
+
+	case token.GTR:
+		return symbolic.GT, true
+
+	case token.GEQ:
+		return symbolic.GE, true
+
+	default:
+		return 0, false
+	}
+}
+
+func (interpreter *Interpreter) interpretBooleanBinaryOperation(instr *ssa.BinOp,
+	left symbolic.SymbolicExpression,
+	right symbolic.SymbolicExpression,
+) []Interpreter {
+	var result symbolic.SymbolicExpression
+
+	switch instr.Op {
+
+	case token.EQL, token.NEQ:
+		leftImpliesRight := symbolic.NewLogicalOperation(
+			[]symbolic.SymbolicExpression{left, right},
+			symbolic.IMPLIES,
+		)
+
+		rightImpliesLeft := symbolic.NewLogicalOperation(
+			[]symbolic.SymbolicExpression{right, left},
+			symbolic.IMPLIES,
+		)
+
+		result = symbolic.NewLogicalOperation(
+			[]symbolic.SymbolicExpression{
+				leftImpliesRight,
+				rightImpliesLeft,
+			},
+			symbolic.AND,
+		)
+
+		if instr.Op == token.NEQ {
+			result = symbolic.NewLogicalOperation(
+				[]symbolic.SymbolicExpression{result},
+				symbolic.NOT,
+			)
+		}
+
+	default:
+		return interpreter.stop(
+			StatusUnsupported,
+			fmt.Sprintf(
+				"unsupported boolean operator: %s",
+				instr.Op,
+			),
+		)
+	}
+
+	frame := interpreter.currentFrame()
+	frame.LocalMemory[instr.Name()] = result
+
+	interpreter.advance()
+
+	return []Interpreter{*interpreter}
+
+}
+
+func (interpreter *Interpreter) interpretUnaryOperation(
+	instr *ssa.UnOp,
+) []Interpreter {
+
+	operand := interpreter.resolveExpression(instr.X)
+
+	if operand == nil {
+		return interpreter.stop(
+			StatusUnsupported,
+			"cannot resolve unary operand",
+		)
+	}
+
+	var result symbolic.SymbolicExpression
+
+	switch instr.Op {
+
+	// -x
+	case token.SUB:
+
+		if operand.Type() != symbolic.IntType {
+			return interpreter.stop(
+				StatusUnsupported,
+				"arithmetic negation requires int operand",
+			)
+		}
+
+		result = symbolic.NewBinaryOperation(
+			symbolic.NewIntConstant(0),
+			operand,
+			symbolic.SUB,
+		)
+
+	// !x
+	case token.NOT:
+
+		if operand.Type() != symbolic.BoolType {
+			return interpreter.stop(
+				StatusUnsupported,
+				"logical negation requires bool operand",
+			)
+		}
+
+		result = symbolic.NewLogicalOperation(
+			[]symbolic.SymbolicExpression{operand},
+			symbolic.NOT,
+		)
+
+	// ^x
+	case token.XOR:
+
+		if operand.Type() != symbolic.IntType {
+			return interpreter.stop(
+				StatusUnsupported,
+				"bitwise complement requires int operand",
+			)
+		}
+
+		result = symbolic.NewBinaryOperation(
+			symbolic.NewIntConstant(-1),
+			operand,
+			symbolic.SUB,
+		)
+
+	default:
+		return interpreter.stop(
+			StatusUnsupported,
+			fmt.Sprintf(
+				"unsupported unary operator: %s",
+				instr.Op,
+			),
+		)
+	}
 
 	frame := interpreter.currentFrame()
 	frame.LocalMemory[instr.Name()] = result
