@@ -5,6 +5,8 @@ import (
 	"go/constant"
 	"go/token"
 	"go/types"
+	"maps"
+	"slices"
 	"symbolic-execution-course/internal/memory"
 	"symbolic-execution-course/internal/symbolic"
 
@@ -18,6 +20,7 @@ const (
 	StatusReturned    ExecutionStatus = "returned"
 	StatusCutoff      ExecutionStatus = "cutoff"
 	StatusUnsupported ExecutionStatus = "unsupported"
+	StatusUnknown     ExecutionStatus = "unknown"
 )
 
 // describe a single execution state
@@ -143,6 +146,9 @@ func (interpreter *Interpreter) interpretDynamically(element ssa.Instruction) []
 
 	case *ssa.UnOp:
 		return interpreter.interpretUnaryOperation(instr)
+
+	case *ssa.If:
+		return interpreter.interptretIf(instr)
 
 	case *ssa.Jump:
 		interpreter.jump(instr.Block().Succs[0])
@@ -465,6 +471,45 @@ func (interpreter *Interpreter) interpretReturn(
 	return interpreter.stop(StatusReturned, "")
 }
 
+// if interpretation
+func (interpreter *Interpreter) interptretIf(instr *ssa.If) []Interpreter {
+	condition := interpreter.resolveExpression(instr.Cond)
+
+	if condition == nil ||
+		condition.Type() != symbolic.BoolType {
+		return interpreter.stop(
+			StatusUnsupported,
+			"cannot resolve branch condition",
+		)
+	}
+
+	negatedCond := symbolic.NewLogicalOperation([]symbolic.SymbolicExpression{condition}, symbolic.NOT)
+
+	states := make([]Interpreter, 0, 2)
+
+	// true branch
+	trueState, keepTrue := interpreter.forkWithCondition(condition)
+
+	if keepTrue {
+		trueState.jump(instr.Block().Succs[0])
+
+		states = append(states, trueState)
+	}
+
+	// false branch
+	falseState, keepFalse := interpreter.forkWithCondition(
+		negatedCond,
+	)
+
+	if keepFalse {
+		falseState.jump(instr.Block().Succs[1])
+
+		states = append(states, falseState)
+	}
+
+	return states
+}
+
 // maps Go type to symbolic types
 func resolveType(t types.Type) (symbolic.ExpressionType, bool) {
 	basic, ok := t.Underlying().(*types.Basic)
@@ -485,6 +530,46 @@ func resolveType(t types.Type) (symbolic.ExpressionType, bool) {
 	}
 }
 
+func (interpreter *Interpreter) fork() Interpreter {
+	result := *interpreter
+
+	result.CallStack = slices.Clone(interpreter.CallStack)
+
+	for i := range result.CallStack {
+		result.CallStack[i].LocalMemory = maps.Clone(interpreter.CallStack[i].LocalMemory)
+	}
+
+	return result
+}
+
+func (interpreter *Interpreter) forkWithCondition(condition symbolic.SymbolicExpression) (Interpreter, bool) {
+	state := interpreter.fork()
+
+	state.PathCondition = symbolic.NewLogicalOperation([]symbolic.SymbolicExpression{
+		interpreter.PathCondition,
+		condition,
+	},
+		symbolic.AND,
+	)
+
+	sat, err := state.Analyser.isSAT(state.PathCondition)
+
+	if err != nil {
+		state.Status = StatusUnknown
+		state.Reason = err.Error()
+
+		return state, true
+	}
+
+	if !sat {
+		return state, false
+	}
+
+	return state, true
+
+}
+
+// utils functions
 func parameterKey(index int) string {
 	return fmt.Sprintf("param:%d", index)
 }

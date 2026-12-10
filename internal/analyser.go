@@ -3,10 +3,12 @@ package internal
 import (
 	"container/heap"
 	"fmt"
+	"symbolic-execution-course/internal/symbolic"
 	"symbolic-execution-course/internal/translator"
 
 	ssabuilder "symbolic-execution-course/internal/ssa"
 
+	"github.com/ebukreev/go-z3/z3"
 	"golang.org/x/tools/go/ssa"
 )
 
@@ -33,6 +35,7 @@ func Analyse(source string, functionName string) []Interpreter {
 		StatesQueue:  make(PriorityQueue, 0),
 		PathSelector: &BfsPathSelector{},
 		Results:      make([]Interpreter, 0),
+		Z3Translator: translator.NewZ3Translator(),
 	}
 	heap.Init(&analyser.StatesQueue)
 
@@ -98,6 +101,35 @@ func (analyser *Analyser) addState(state Interpreter) {
 	})
 }
 
+func (analyser *Analyser) isSAT(condition symbolic.SymbolicExpression) (bool, error) {
+
+	if condition == nil || condition.Type() != symbolic.BoolType {
+		return false, fmt.Errorf("invalid path condition")
+	}
+
+	value, err := analyser.Z3Translator.TranslateExpression(condition)
+
+	if err != nil {
+		return false, err
+	}
+
+	constraint, ok := value.(z3.Bool)
+
+	if !ok {
+		return false, fmt.Errorf("expected z3.Bool, got %T", value)
+	}
+
+	ctx := analyser.Z3Translator.GetContext().(*z3.Context)
+
+	// TODO: push, pop ctx
+	solver := z3.NewSolver(ctx)
+
+	solver.Assert(constraint)
+
+	return solver.Check()
+}
+
+// debug funcitons
 func printInstruction(step int, instruction ssa.Instruction) {
 	fmt.Printf("[Step %d] Block %d: ",
 		step, instruction.Block().Index)

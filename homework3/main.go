@@ -11,11 +11,12 @@ func main() {
 	source := `
 package main
 
-func testFunction(x int, y int) bool {
-	a := -x
-	b := a + y
-	c := b > 10
-	return !c
+func testFunction(x int) int {
+	if x > 0 {
+		return x * 2
+	}
+
+	return -x
 }
 `
 
