@@ -1,34 +1,314 @@
 package internal
 
 import (
-	"golang.org/x/tools/go/ssa"
+	"fmt"
+	"go/constant"
+	"go/token"
+	"go/types"
 	"symbolic-execution-course/internal/memory"
 	"symbolic-execution-course/internal/symbolic"
+
+	"golang.org/x/tools/go/ssa"
 )
 
+type ExecutionStatus string
+
+const (
+	StatusActive      ExecutionStatus = "active"
+	StatusReturned    ExecutionStatus = "returned"
+	StatusCutoff      ExecutionStatus = "cutoff"
+	StatusUnsupported ExecutionStatus = "unsupported"
+)
+
+// describe a single execution state
 type Interpreter struct {
 	CallStack     []CallStackFrame
 	Analyser      *Analyser
 	PathCondition symbolic.SymbolicExpression
 	Heap          memory.Memory
+
+	Status ExecutionStatus
+	Reason string
+	Steps  int
 }
 
+// describe execution context of a function
 type CallStackFrame struct {
 	Function    *ssa.Function
 	LocalMemory map[string]symbolic.SymbolicExpression
 	ReturnValue symbolic.SymbolicExpression
+	Block       *ssa.BasicBlock
+	PrevBlock   *ssa.BasicBlock
+	InstrIndex  int
+}
+
+func newInterpreter(
+	analyser *Analyser,
+	function *ssa.Function,
+) Interpreter {
+	state := Interpreter{
+		Analyser:      analyser,
+		PathCondition: symbolic.NewBoolConstant(true),
+		Status:        StatusActive,
+
+		CallStack: []CallStackFrame{
+			{
+				Function: function,
+				LocalMemory: make(
+					map[string]symbolic.SymbolicExpression,
+				),
+			},
+		},
+	}
+
+	if len(function.Blocks) == 0 {
+		state.Status = StatusUnsupported
+		state.Reason = "function has no body"
+		return state
+	}
+
+	frame := state.currentFrame()
+
+	frame.Block = function.Blocks[0]
+	frame.InstrIndex = 0
+
+	// initialize symbolic function parametesr
+	for i, param := range function.Params {
+		exprType, ok := resolveType(param.Type())
+
+		if !ok {
+			state.Status = StatusUnsupported
+			state.Reason = fmt.Sprintf("unsupported parameter type: %s", param.Type())
+
+			return state
+		}
+
+		frame.LocalMemory[parameterKey(i)] = symbolic.NewSymbolicVariable(fmt.Sprintf("arg%d", i), exprType)
+
+	}
+
+	return state
+}
+
+// current(last) function frame
+func (interpreter *Interpreter) currentFrame() *CallStackFrame {
+	return &interpreter.CallStack[len(interpreter.CallStack)-1]
+}
+
+// nextInstruction returns next ssa instruction.
+func (interpreter *Interpreter) nextInstruction() ssa.Instruction {
+	frame := interpreter.currentFrame()
+
+	if frame.Block == nil ||
+		frame.InstrIndex < 0 ||
+		frame.InstrIndex >= len(frame.Block.Instrs) {
+		return nil
+	}
+
+	return frame.Block.Instrs[frame.InstrIndex]
+}
+
+// moves execution to the next instruction
+func (interpreter *Interpreter) advance() {
+	interpreter.currentFrame().InstrIndex++
+}
+
+// jump to another block
+func (interpreter *Interpreter) jump(block *ssa.BasicBlock) {
+	frame := interpreter.currentFrame()
+
+	frame.PrevBlock = frame.Block
+	frame.Block = block
+	frame.InstrIndex = 0
+}
+
+// stop
+func (interpreter *Interpreter) stop(
+	status ExecutionStatus,
+	reason string,
+) []Interpreter {
+	interpreter.Status = status
+	interpreter.Reason = reason
+
+	return []Interpreter{*interpreter}
 }
 
 func (interpreter *Interpreter) interpretDynamically(element ssa.Instruction) []Interpreter {
-	switch element.(type) {
-	// TODO implement me
+	interpreter.Steps++
+
+	switch instr := element.(type) {
+
+	case *ssa.BinOp:
+		return interpreter.interpretBinaryOperation(instr)
+
+	case *ssa.Jump:
+		interpreter.jump(instr.Block().Succs[0])
+
+		return []Interpreter{*interpreter}
+
+	case *ssa.Return:
+		return interpreter.interpretReturn(instr)
+
+	default:
+		return interpreter.stop(
+			StatusUnsupported,
+			fmt.Sprintf("unsupported instruction: %T", instr),
+		)
 	}
-	panic("implement me")
 }
 
-func (interpreter *Interpreter) resolveExpression(value ssa.Value) symbolic.SymbolicExpression {
-	switch value.(type) {
-	// TODO implement me
+func (interpreter *Interpreter) resolveExpression(
+	value ssa.Value,
+) symbolic.SymbolicExpression {
+
+	frame := interpreter.currentFrame()
+
+	switch v := value.(type) {
+
+	case *ssa.Const:
+		if v.Value == nil {
+			return nil
+		}
+
+		if _, ok := resolveType(v.Type()); !ok {
+			return nil
+		}
+
+		switch v.Value.Kind() {
+
+		case constant.Int:
+			n, ok := constant.Int64Val(v.Value)
+			if !ok {
+				return nil
+			}
+
+			return symbolic.NewIntConstant(n)
+
+		case constant.Bool:
+			return symbolic.NewBoolConstant(
+				constant.BoolVal(v.Value),
+			)
+
+		default:
+			return nil
+		}
+
+	case *ssa.Parameter:
+		for i, param := range frame.Function.Params {
+			if param == v {
+				return frame.LocalMemory[parameterKey(i)]
+			}
+		}
+
+		return nil
+
+	case ssa.Instruction:
+		return frame.LocalMemory[value.Name()]
+
+	default:
+		return nil
 	}
-	panic("implement me")
+}
+
+func (interpreter *Interpreter) interpretBinaryOperation(instr *ssa.BinOp) []Interpreter {
+
+	left := interpreter.resolveExpression(instr.X)
+	right := interpreter.resolveExpression(instr.Y)
+
+	if left == nil || right == nil {
+		return interpreter.stop(
+			StatusUnsupported,
+			"cannot resolve binary operands",
+		)
+	}
+
+	if left.Type() != symbolic.IntType ||
+		right.Type() != symbolic.IntType {
+		return interpreter.stop(
+			StatusUnsupported,
+			"unsupported binary operand types",
+		)
+	}
+
+	var op symbolic.BinaryOperator
+
+	switch instr.Op {
+	case token.ADD:
+		op = symbolic.ADD
+
+	case token.SUB:
+		op = symbolic.SUB
+
+	case token.MUL:
+		op = symbolic.MUL
+
+	default:
+		return interpreter.stop(
+			StatusUnsupported,
+			fmt.Sprintf("unsupported operator: %s", instr.Op),
+		)
+	}
+
+	result := symbolic.NewBinaryOperation(left, right, op)
+
+	frame := interpreter.currentFrame()
+	frame.LocalMemory[instr.Name()] = result
+
+	interpreter.advance()
+
+	return []Interpreter{*interpreter}
+}
+
+func (interpreter *Interpreter) interpretReturn(
+	instr *ssa.Return,
+) []Interpreter {
+	frame := interpreter.currentFrame()
+
+	switch len(instr.Results) {
+
+	case 0:
+		// no return value
+
+	case 1:
+		frame.ReturnValue = interpreter.resolveExpression(instr.Results[0])
+
+		if frame.ReturnValue == nil {
+			return interpreter.stop(
+				StatusUnsupported,
+				"cannot resolve return value",
+			)
+		}
+
+	default:
+		return interpreter.stop(
+			StatusUnsupported,
+			"multiple return values are not supported",
+		)
+	}
+
+	return interpreter.stop(StatusReturned, "")
+}
+
+// maps Go type to symbolic types
+func resolveType(t types.Type) (symbolic.ExpressionType, bool) {
+	basic, ok := t.Underlying().(*types.Basic)
+
+	if !ok {
+		return 0, false
+	}
+
+	switch basic.Kind() {
+	case types.Int, types.UntypedInt:
+		return symbolic.IntType, true
+
+	case types.Bool, types.UntypedBool:
+		return symbolic.BoolType, true
+
+	default:
+		return 0, false
+	}
+}
+
+func parameterKey(index int) string {
+	return fmt.Sprintf("param:%d", index)
 }
