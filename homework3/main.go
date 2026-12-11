@@ -10,8 +10,16 @@ import (
 func main() {
 	source := `
 package main
-func testFunction(x, y int) int {
-	return x / y 
+func testFunction(shift int64) int {
+	if shift < 40 {
+		return 1
+	}
+
+	if (0x77777777 << shift) == 0x77777770 {
+		return 2
+	}
+
+	return 3
 }
 `
 	results := internal.Analyse(source, "testFunction")
@@ -32,7 +40,11 @@ func testFunction(x, y int) int {
 
 		frame := state.CallStack[len(state.CallStack)-1]
 
-		fmt.Printf("Local memory: %v\n", frame.LocalMemory)
+		fmt.Println("Local memory:")
+
+		for name, expression := range frame.LocalMemory {
+			fmt.Printf("    %-12s = %v\n", name, expression)
+		}
 		fmt.Printf("Return value: %v\n", frame.ReturnValue)
 
 		if state.Reason != "" {

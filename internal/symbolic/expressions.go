@@ -49,27 +49,69 @@ func (sv *SymbolicVariable) Accept(visitor Visitor) interface{} {
 
 // IntConstant представляет целочисленную константу
 type IntConstant struct {
-	Value int64
+	Bits     uint64
+	exprType ExpressionType
 }
 
 // NewIntConstant создаёт новую целочисленную константу
 func NewIntConstant(value int64) *IntConstant {
-	return &IntConstant{Value: value}
+	return NewMachineIntConstant(
+		uint64(value),
+		IntType,
+	)
 }
 
 // Type возвращает тип константы
 func (ic *IntConstant) Type() ExpressionType {
-	return IntType
+	return ic.exprType
 }
 
 // String возвращает строковое представление константы
 func (ic *IntConstant) String() string {
-	return fmt.Sprintf("%d", ic.Value)
+	_, signed, _ := ic.exprType.IntegerInfo()
+
+	if signed {
+		return fmt.Sprintf("%d", ic.SignedValue())
+	}
+
+	return fmt.Sprintf("%d", ic.Bits)
 }
 
 // Accept реализует Visitor pattern
 func (ic *IntConstant) Accept(visitor Visitor) interface{} {
 	return visitor.VisitIntConstant(ic)
+}
+
+func NewMachineIntConstant(value uint64, exprType ExpressionType) *IntConstant {
+
+	bits, _, ok := exprType.IntegerInfo()
+
+	if !ok {
+		panic("expected integer expression type")
+	}
+
+	// Keep only the bits belonging to the target type.
+	if bits < 64 {
+		mask := (uint64(1) << bits) - 1
+		value &= mask
+	}
+
+	return &IntConstant{
+		Bits:     value,
+		exprType: exprType,
+	}
+}
+
+func (ic *IntConstant) SignedValue() int64 {
+	bits, _, ok := ic.exprType.IntegerInfo()
+
+	if !ok {
+		panic("expected integer expression type")
+	}
+
+	shift := uint(64 - bits)
+
+	return int64(ic.Bits<<shift) >> shift
 }
 
 // BoolConstant представляет булеву константу
@@ -108,37 +150,46 @@ type BinaryOperation struct {
 
 // NewBinaryOperation создаёт новую бинарную операцию
 func NewBinaryOperation(left, right SymbolicExpression, op BinaryOperator) *BinaryOperation {
-
 	if left == nil || right == nil {
-		panic("BinaryOperation operands cannot be nil!")
+		panic("binary operation operands cannot be nil")
 	}
-
+	leftType := left.Type()
+	rightType := right.Type()
 	switch op {
-	case ADD, SUB, MUL, DIV, MOD:
-		// For now arifmetic only for IntType. TODO for FloatTypes
-		if left.Type() != IntType || right.Type() != IntType {
-			panic(fmt.Sprintf("operator %s requires IntTypes operands, got %s and %s", op, left.Type(), right.Type()))
+
+	// Integer arithmetic, comparison and bitwise operations.
+	case ADD, SUB, MUL, DIV, MOD,
+		EQ, NE, LT, LE, GT, GE,
+		BITAND, BITOR, BITXOR, BITANDNOT:
+
+		if !leftType.IsInteger() ||
+			leftType != rightType {
+
+			panic(fmt.Sprintf(
+				"operator %s requires matching integer types, got %s and %s",
+				op,
+				leftType,
+				rightType,
+			))
 		}
 
-	case LT, LE, GT, GE:
-		// For now comparison operations only for IntType. TODO for FloatTypes
-		if left.Type() != IntType || right.Type() != IntType {
-			panic(fmt.Sprintf("operator %s requires IntTypes operands, got %s and %s", op, left.Type(), right.Type()))
-		}
+	// Shift operands may have different integer types.
+	case SHL, SHR:
 
-	case EQ, NE:
-		// These operation can be used for any equal types
-		if left.Type() != right.Type() {
-			panic(fmt.Sprintf("operator %s requires equal type operands, got %s and %s", op, left.Type(), right.Type()))
-		}
+		if !leftType.IsInteger() ||
+			!rightType.IsInteger() {
 
-		// For now support only IntType
-		if left.Type() != IntType {
-			panic(fmt.Sprintf("operator %s support only IntTypes operands, got %s and %s", op, left.Type(), right.Type()))
+			panic(fmt.Sprintf(
+				"operator %s requires integer operands",
+				op,
+			))
 		}
 
 	default:
-		panic(fmt.Sprintf("Unsupported operator %s with operands: %s and %s", op, left.Type(), right.Type()))
+		panic(fmt.Sprintf(
+			"unsupported binary operator: %s",
+			op,
+		))
 	}
 
 	return &BinaryOperation{
@@ -151,13 +202,22 @@ func NewBinaryOperation(left, right SymbolicExpression, op BinaryOperator) *Bina
 // Type возвращает результирующий тип операции
 func (bo *BinaryOperation) Type() ExpressionType {
 	switch bo.Operator {
-	case ADD, SUB, MOD, MUL, DIV:
-		return IntType
-	case EQ, NE, GT, GE, LT, LE:
+
+	case ADD, SUB, MUL, DIV, MOD,
+		BITAND, BITOR, BITXOR, BITANDNOT,
+		SHL, SHR:
+
+		return bo.Left.Type()
+
+	case EQ, NE, LT, LE, GT, GE:
+
 		return BoolType
 
 	default:
-		panic(fmt.Sprintf("Unknown binary operator: %s", bo.Operator))
+		panic(fmt.Sprintf(
+			"unknown binary operator: %s",
+			bo.Operator,
+		))
 	}
 }
 
@@ -271,6 +331,16 @@ const (
 	LE // меньше или равно
 	GT // больше
 	GE // больше или равно
+
+	// bitwise ops
+	BITAND
+	BITOR
+	BITXOR
+	BITANDNOT
+
+	// shift operators
+	SHL
+	SHR
 )
 
 // String возвращает строковое представление оператора
@@ -298,6 +368,18 @@ func (op BinaryOperator) String() string {
 		return ">"
 	case GE:
 		return ">="
+	case BITAND:
+		return "&"
+	case BITOR:
+		return "|"
+	case BITXOR:
+		return "^"
+	case BITANDNOT:
+		return "&^"
+	case SHL:
+		return "<<"
+	case SHR:
+		return ">>"
 	default:
 		return "unknown"
 	}

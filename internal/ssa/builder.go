@@ -42,6 +42,7 @@ func (b *Builder) ParseAndBuildSSA(source string, funcName string) (*ssa.Functio
 
 	conf := &types.Config{
 		Importer: importer.Default(),
+		Sizes:    types.SizesFor("gc", "amd64"),
 	}
 	// 2. Создание SSA программы
 	ssaPkg, _, err := ssautil.BuildPackage(conf, b.fset, pkg, []*ast.File{file}, ssa.InstantiateGenerics)

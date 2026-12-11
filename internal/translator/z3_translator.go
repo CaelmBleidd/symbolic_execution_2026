@@ -3,6 +3,7 @@ package translator
 
 import (
 	"fmt"
+	"math/big"
 	"symbolic-execution-course/internal/symbolic"
 
 	"github.com/ebukreev/go-z3/z3"
@@ -68,12 +69,20 @@ func (zt *Z3Translator) VisitVariable(expr *symbolic.SymbolicVariable) interface
 
 // VisitIntConstant транслирует целочисленную константу в Z3
 func (zt *Z3Translator) VisitIntConstant(expr *symbolic.IntConstant) interface{} {
-	value := zt.ctx.FromInt(
-		expr.Value,
-		zt.ctx.IntSort(),
-	)
+	bits, _, ok := expr.Type().IntegerInfo()
 
-	return value.(z3.Int)
+	if !ok {
+		panic("expected integer expression type")
+	}
+
+	sort := zt.ctx.BVSort(bits)
+
+	value := new(big.Int).SetUint64(expr.Bits)
+
+	return zt.ctx.FromBigInt(
+		value,
+		sort,
+	).(z3.BV)
 }
 
 // VisitBoolConstant транслирует булеву константу в Z3
@@ -82,47 +91,100 @@ func (zt *Z3Translator) VisitBoolConstant(expr *symbolic.BoolConstant) interface
 }
 
 // VisitBinaryOperation транслирует бинарную операцию в Z3
-func (zt *Z3Translator) VisitBinaryOperation(expr *symbolic.BinaryOperation) interface{} {
-	left := expr.Left.Accept(zt)
-	right := expr.Right.Accept(zt)
+func (zt *Z3Translator) VisitBinaryOperation(
+	expr *symbolic.BinaryOperation,
+) interface{} {
+
+	left := expr.Left.Accept(zt).(z3.BV)
+	right := expr.Right.Accept(zt).(z3.BV)
+
+	_, signed, ok := expr.Left.Type().IntegerInfo()
+
+	if !ok {
+		panic("expected integer operands")
+	}
 
 	switch expr.Operator {
+
+	// arithmetic ops
 	case symbolic.ADD:
-		return left.(z3.Int).Add(right.(z3.Int))
+		return left.Add(right)
 
 	case symbolic.SUB:
-		return left.(z3.Int).Sub(right.(z3.Int))
+		return left.Sub(right)
 
 	case symbolic.MUL:
-		return left.(z3.Int).Mul(right.(z3.Int))
+		return left.Mul(right)
 
-	case symbolic.DIV, symbolic.MOD:
-		return zt.translateIntegerDivision(left.(z3.Int), right.(z3.Int), expr.Operator)
+	case symbolic.DIV:
+		if signed {
+			return left.SDiv(right)
+		}
 
-	case symbolic.LT:
-		return left.(z3.Int).LT(right.(z3.Int))
+		return left.UDiv(right)
 
-	case symbolic.LE:
-		return left.(z3.Int).LE(right.(z3.Int))
+	case symbolic.MOD:
+		if signed {
+			return left.SRem(right)
+		}
 
-	case symbolic.GT:
-		return left.(z3.Int).GT(right.(z3.Int))
+		return left.URem(right)
 
-	case symbolic.GE:
-		return left.(z3.Int).GE(right.(z3.Int))
-
+	// equality
 	case symbolic.EQ:
-		return translateEquality(
-			left,
-			right,
-			false,
-		)
+		return left.Eq(right)
 
 	case symbolic.NE:
-		return translateEquality(
+		return left.NE(right)
+
+	// comparisons
+	case symbolic.LT:
+		if signed {
+			return left.SLT(right)
+		}
+
+		return left.ULT(right)
+
+	case symbolic.LE:
+		if signed {
+			return left.SLE(right)
+		}
+
+		return left.ULE(right)
+
+	case symbolic.GT:
+		if signed {
+			return left.SGT(right)
+		}
+
+		return left.UGT(right)
+
+	case symbolic.GE:
+		if signed {
+			return left.SGE(right)
+		}
+
+		return left.UGE(right)
+
+	// bitwise ops
+	case symbolic.BITAND:
+		return left.And(right)
+
+	case symbolic.BITOR:
+		return left.Or(right)
+
+	case symbolic.BITXOR:
+		return left.Xor(right)
+
+	case symbolic.BITANDNOT:
+		return left.And(right.Not())
+
+	// shift operations
+	case symbolic.SHL, symbolic.SHR:
+		return zt.translateShift(
+			expr,
 			left,
 			right,
-			true,
 		)
 
 	default:
@@ -149,22 +211,6 @@ func equality[T interface {
 		return left.NE(right)
 	}
 	return left.Eq(right)
-}
-
-func translateEquality(
-	left, right interface{},
-	notEqual bool,
-) z3.Bool {
-	switch l := left.(type) {
-	case z3.Int:
-		return equality(l, right.(z3.Int), notEqual)
-
-	case z3.Bool:
-		return equality(l, right.(z3.Bool), notEqual)
-
-	default:
-		panic(fmt.Sprintf("unsupported equality type: %T", left))
-	}
 }
 
 // VisitLogicalOperation транслирует логическую операцию в Z3
@@ -216,34 +262,57 @@ func (zt *Z3Translator) VisitLogicalOperation(expr *symbolic.LogicalOperation) i
 
 // createZ3Variable создаёт Z3 переменную соответствующего типа
 func (zt *Z3Translator) createZ3Variable(name string, exprType symbolic.ExpressionType) z3.Value {
+
+	if bits, _, ok := exprType.IntegerInfo(); ok {
+		return zt.ctx.BVConst(name, bits)
+	}
+
 	switch exprType {
-	case symbolic.IntType:
-		return zt.ctx.IntConst(name)
 
 	case symbolic.BoolType:
 		return zt.ctx.BoolConst(name)
 
 	default:
-		panic(fmt.Sprintf("Unsupported symbolic type: %s", exprType))
+		panic(fmt.Sprintf(
+			"unsupported symbolic type: %s",
+			exprType,
+		))
 	}
 }
 
 // castToZ3Type приводит значение к нужному Z3 типу
-func (zt *Z3Translator) castToZ3Type(value interface{}, targetType symbolic.ExpressionType) (z3.Value, error) {
-	switch targetType {
-	case symbolic.IntType:
-		v, ok := value.(z3.Int)
+func (zt *Z3Translator) castToZ3Type(
+	value interface{},
+	targetType symbolic.ExpressionType,
+) (z3.Value, error) {
+
+	if bits, _, ok := targetType.IntegerInfo(); ok {
+
+		v, ok := value.(z3.BV)
+
 		if !ok {
 			return nil, fmt.Errorf(
-				"expected z3.Int, got %T",
+				"expected z3.BV, got %T",
 				value,
 			)
 		}
 
+		if v.Sort().BVSize() != bits {
+			return nil, fmt.Errorf(
+				"expected %d-bit vector",
+				bits,
+			)
+		}
+
 		return v, nil
+	}
+
+	switch targetType {
 
 	case symbolic.BoolType:
+
 		v, ok := value.(z3.Bool)
+
 		if !ok {
 			return nil, fmt.Errorf(
 				"expected z3.Bool, got %T",
@@ -261,29 +330,52 @@ func (zt *Z3Translator) castToZ3Type(value interface{}, targetType symbolic.Expr
 	}
 }
 
-func (zt *Z3Translator) translateIntegerDivision(left z3.Int, right z3.Int, op symbolic.BinaryOperator) z3.Int {
-	zero := zt.ctx.FromInt(0, zt.ctx.IntSort()).(z3.Int)
+// shift translation
+func (zt *Z3Translator) translateShift(expr *symbolic.BinaryOperation, left, right z3.BV) z3.BV {
+	leftBits, signed, _ := expr.Left.Type().IntegerInfo()
 
-	leftNegative := left.LT(zero)
-	rightNegative := right.LT(zero)
+	rightBits, _, _ := expr.Right.Type().IntegerInfo()
 
-	absLeft := leftNegative.IfThenElse(left.Neg(), left).(z3.Int)
-	absRight := rightNegative.IfThenElse(right.Neg(), right).(z3.Int)
+	width := max(leftBits, rightBits)
 
-	switch op {
-	case symbolic.DIV:
-		quotient := absLeft.Div(absRight)
+	// extend left operand to the common width
+	if leftBits < width {
 
-		differentSigns := leftNegative.Xor(rightNegative)
+		if expr.Operator == symbolic.SHR && signed {
+			left = left.SignExtend(width - leftBits)
+		} else {
+			left = left.ZeroExtend(width - leftBits)
+		}
+	}
 
-		return differentSigns.IfThenElse(quotient.Neg(), quotient).(z3.Int)
+	// extend the not negative shift count
+	if rightBits < width {
+		right = right.ZeroExtend(width - rightBits)
+	}
 
-	case symbolic.MOD:
-		remainder := absLeft.Mod(absRight)
+	var result z3.BV
 
-		return leftNegative.IfThenElse(remainder.Neg(), remainder).(z3.Int)
+	switch expr.Operator {
+
+	case symbolic.SHL:
+		result = left.Lsh(right)
+
+	case symbolic.SHR:
+
+		if signed {
+			result = left.SRsh(right)
+		} else {
+			result = left.URsh(right)
+		}
 
 	default:
-		panic(fmt.Sprintf("Unsupported division operation: %s", op))
+		panic("unsupported shift operator")
 	}
+
+	// restore the width of the left operand
+	if width > leftBits {
+		result = result.Extract(leftBits-1, 0)
+	}
+
+	return result
 }

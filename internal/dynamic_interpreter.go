@@ -193,19 +193,46 @@ func (interpreter *Interpreter) resolveExpression(
 			return nil
 		}
 
-		if _, ok := resolveType(v.Type()); !ok {
+		exprType, ok := resolveType(v.Type())
+
+		if !ok {
 			return nil
 		}
 
 		switch v.Value.Kind() {
 
 		case constant.Int:
-			n, ok := constant.Int64Val(v.Value)
+
+			_, signed, ok := exprType.IntegerInfo()
+
 			if !ok {
 				return nil
 			}
 
-			return symbolic.NewIntConstant(n)
+			if signed {
+
+				n, fits := constant.Int64Val(v.Value)
+
+				if !fits {
+					return nil
+				}
+
+				return symbolic.NewMachineIntConstant(
+					uint64(n),
+					exprType,
+				)
+			}
+
+			n, fits := constant.Uint64Val(v.Value)
+
+			if !fits {
+				return nil
+			}
+
+			return symbolic.NewMachineIntConstant(
+				n,
+				exprType,
+			)
 
 		case constant.Bool:
 			return symbolic.NewBoolConstant(
@@ -255,8 +282,9 @@ func (interpreter *Interpreter) interpretBinaryOperation(instr *ssa.BinOp) []Int
 		)
 	}
 
-	if left.Type() != symbolic.IntType ||
-		right.Type() != symbolic.IntType {
+	if !left.Type().IsInteger() ||
+		!right.Type().IsInteger() {
+
 		return interpreter.stop(
 			StatusUnsupported,
 			"unsupported binary operand types",
@@ -268,7 +296,27 @@ func (interpreter *Interpreter) interpretBinaryOperation(instr *ssa.BinOp) []Int
 	if !ok {
 		return interpreter.stop(
 			StatusUnsupported,
-			fmt.Sprintf("unsupported binary operator: %s", instr.Op),
+			fmt.Sprintf(
+				"unsupported binary operator: %s",
+				instr.Op,
+			),
+		)
+	}
+
+	if op == symbolic.SHL || op == symbolic.SHR {
+
+		return interpreter.interpretShift(
+			instr,
+			left,
+			right,
+			op,
+		)
+	}
+
+	if left.Type() != right.Type() {
+		return interpreter.stop(
+			StatusUnsupported,
+			"incompatible integer operand types",
 		)
 	}
 
@@ -281,7 +329,11 @@ func (interpreter *Interpreter) interpretBinaryOperation(instr *ssa.BinOp) []Int
 		)
 	}
 
-	result := symbolic.NewBinaryOperation(left, right, op)
+	result := symbolic.NewBinaryOperation(
+		left,
+		right,
+		op,
+	)
 
 	frame := interpreter.currentFrame()
 	frame.LocalMemory[instr.Name()] = result
@@ -306,6 +358,12 @@ func resolveBinaryOperator(
 	case token.MUL:
 		return symbolic.MUL, true
 
+	case token.QUO:
+		return symbolic.DIV, true
+
+	case token.REM:
+		return symbolic.MOD, true
+
 	case token.EQL:
 		return symbolic.EQ, true
 
@@ -324,11 +382,23 @@ func resolveBinaryOperator(
 	case token.GEQ:
 		return symbolic.GE, true
 
-	case token.QUO:
-		return symbolic.DIV, true
+	case token.AND:
+		return symbolic.BITAND, true
 
-	case token.REM:
-		return symbolic.MOD, true
+	case token.OR:
+		return symbolic.BITOR, true
+
+	case token.XOR:
+		return symbolic.BITXOR, true
+
+	case token.AND_NOT:
+		return symbolic.BITANDNOT, true
+
+	case token.SHL:
+		return symbolic.SHL, true
+
+	case token.SHR:
+		return symbolic.SHR, true
 
 	default:
 		return 0, false
@@ -408,15 +478,20 @@ func (interpreter *Interpreter) interpretUnaryOperation(
 	// -x
 	case token.SUB:
 
-		if operand.Type() != symbolic.IntType {
+		if !operand.Type().IsInteger() {
 			return interpreter.stop(
 				StatusUnsupported,
-				"arithmetic negation requires int operand",
+				"arithmetic negation requires integer operand",
 			)
 		}
 
+		zero := symbolic.NewMachineIntConstant(
+			0,
+			operand.Type(),
+		)
+
 		result = symbolic.NewBinaryOperation(
-			symbolic.NewIntConstant(0),
+			zero,
 			operand,
 			symbolic.SUB,
 		)
@@ -439,15 +514,20 @@ func (interpreter *Interpreter) interpretUnaryOperation(
 	// ^x
 	case token.XOR:
 
-		if operand.Type() != symbolic.IntType {
+		if !operand.Type().IsInteger() {
 			return interpreter.stop(
 				StatusUnsupported,
-				"bitwise complement requires int operand",
+				"bitwise complement requires integer operand",
 			)
 		}
 
+		allOnes := symbolic.NewMachineIntConstant(
+			^uint64(0),
+			operand.Type(),
+		)
+
 		result = symbolic.NewBinaryOperation(
-			symbolic.NewIntConstant(-1),
+			allOnes,
 			operand,
 			symbolic.SUB,
 		)
@@ -540,7 +620,11 @@ func (interpreter *Interpreter) interptretIf(instr *ssa.If) []Interpreter {
 }
 
 // maps Go type to symbolic types
-func resolveType(t types.Type) (symbolic.ExpressionType, bool) {
+func resolveType(t types.Type) (
+	symbolic.ExpressionType,
+	bool,
+) {
+
 	basic, ok := t.Underlying().(*types.Basic)
 
 	if !ok {
@@ -550,6 +634,36 @@ func resolveType(t types.Type) (symbolic.ExpressionType, bool) {
 	switch basic.Kind() {
 	case types.Int, types.UntypedInt:
 		return symbolic.IntType, true
+
+	case types.Int8:
+		return symbolic.Int8Type, true
+
+	case types.Int16:
+		return symbolic.Int16Type, true
+
+	case types.Int32, types.UntypedRune:
+		return symbolic.Int32Type, true
+
+	case types.Int64:
+		return symbolic.Int64Type, true
+
+	case types.Uint:
+		return symbolic.UintType, true
+
+	case types.Uint8:
+		return symbolic.Uint8Type, true
+
+	case types.Uint16:
+		return symbolic.Uint16Type, true
+
+	case types.Uint32:
+		return symbolic.Uint32Type, true
+
+	case types.Uint64:
+		return symbolic.Uint64Type, true
+
+	case types.Uintptr:
+		return symbolic.UintptrType, true
 
 	case types.Bool, types.UntypedBool:
 		return symbolic.BoolType, true
@@ -698,7 +812,10 @@ func (interpreter *Interpreter) interpretDivision(
 	right symbolic.SymbolicExpression,
 	op symbolic.BinaryOperator,
 ) []Interpreter {
-	zero := symbolic.NewIntConstant(0)
+	zero := symbolic.NewMachineIntConstant(
+		0,
+		right.Type(),
+	)
 
 	zeroCondition := symbolic.NewBinaryOperation(
 		right,
@@ -766,6 +883,79 @@ func (interpreter *Interpreter) interpretMakeInterfaceForPanic(instr *ssa.MakeIn
 	interpreter.advance()
 
 	return []Interpreter{*interpreter}
+}
+
+// shift handling
+func (interpreter *Interpreter) interpretShift(
+	instr *ssa.BinOp,
+	left symbolic.SymbolicExpression,
+	right symbolic.SymbolicExpression,
+	op symbolic.BinaryOperator,
+) []Interpreter {
+
+	_, signed, _ := right.Type().IntegerInfo()
+
+	completeShift := func(state *Interpreter) {
+
+		result := symbolic.NewBinaryOperation(
+			left,
+			right,
+			op,
+		)
+
+		frame := state.currentFrame()
+		frame.LocalMemory[instr.Name()] = result
+
+		state.advance()
+	}
+
+	if !signed {
+		completeShift(interpreter)
+
+		return []Interpreter{*interpreter}
+	}
+
+	zero := symbolic.NewMachineIntConstant(
+		0,
+		right.Type(),
+	)
+
+	normalCondition := symbolic.NewBinaryOperation(
+		right,
+		zero,
+		symbolic.GE,
+	)
+
+	errorCondition := symbolic.NewBinaryOperation(
+		right,
+		zero,
+		symbolic.LT,
+	)
+
+	states := make([]Interpreter, 0, 2)
+
+	normalState, keepNormal := interpreter.forkWithCondition(normalCondition)
+
+	if keepNormal {
+		if normalState.Status == StatusActive {
+			completeShift(&normalState)
+		}
+
+		states = append(states, normalState)
+	}
+
+	errorState, keepError := interpreter.forkWithCondition(errorCondition)
+
+	if keepError {
+		if errorState.Status == StatusActive {
+			errorState.Status = StatusError
+			errorState.Reason = "negative shift count"
+		}
+
+		states = append(states, errorState)
+	}
+
+	return states
 }
 
 // utils functions
