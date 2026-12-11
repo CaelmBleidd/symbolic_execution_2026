@@ -21,6 +21,7 @@ const (
 	StatusCutoff      ExecutionStatus = "cutoff"
 	StatusUnsupported ExecutionStatus = "unsupported"
 	StatusUnknown     ExecutionStatus = "unknown"
+	StatusError       ExecutionStatus = "error"
 )
 
 // describe a single execution state
@@ -165,6 +166,12 @@ func (interpreter *Interpreter) interpretDynamically(element ssa.Instruction) []
 	case *ssa.Return:
 		return interpreter.interpretReturn(instr)
 
+	case *ssa.MakeInterface:
+		return interpreter.interpretMakeInterfaceForPanic(instr)
+
+	case *ssa.Panic:
+		return interpreter.stop(StatusError, "explicit panic")
+
 	default:
 		return interpreter.stop(
 			StatusUnsupported,
@@ -265,6 +272,15 @@ func (interpreter *Interpreter) interpretBinaryOperation(instr *ssa.BinOp) []Int
 		)
 	}
 
+	if op == symbolic.DIV || op == symbolic.MOD {
+		return interpreter.interpretDivision(
+			instr,
+			left,
+			right,
+			op,
+		)
+	}
+
 	result := symbolic.NewBinaryOperation(left, right, op)
 
 	frame := interpreter.currentFrame()
@@ -307,6 +323,12 @@ func resolveBinaryOperator(
 
 	case token.GEQ:
 		return symbolic.GE, true
+
+	case token.QUO:
+		return symbolic.DIV, true
+
+	case token.REM:
+		return symbolic.MOD, true
 
 	default:
 		return 0, false
@@ -665,6 +687,83 @@ func (interpreter *Interpreter) interpretPhi(
 
 		frame.pendingPhi = nil
 	}
+
+	return []Interpreter{*interpreter}
+}
+
+// division interpretation
+func (interpreter *Interpreter) interpretDivision(
+	instr *ssa.BinOp,
+	left symbolic.SymbolicExpression,
+	right symbolic.SymbolicExpression,
+	op symbolic.BinaryOperator,
+) []Interpreter {
+	zero := symbolic.NewIntConstant(0)
+
+	zeroCondition := symbolic.NewBinaryOperation(
+		right,
+		zero,
+		symbolic.EQ,
+	)
+
+	nonZeroCondition := symbolic.NewBinaryOperation(
+		right,
+		zero,
+		symbolic.NE,
+	)
+
+	states := make([]Interpreter, 0, 2)
+
+	normalState, keepNormal := interpreter.forkWithCondition(
+		nonZeroCondition,
+	)
+
+	// ok
+	if keepNormal {
+		if normalState.Status == StatusActive {
+			result := symbolic.NewBinaryOperation(left, right, op)
+
+			frame := normalState.currentFrame()
+			frame.LocalMemory[instr.Name()] = result
+
+			normalState.advance()
+		}
+
+		states = append(states, normalState)
+	}
+
+	// error: division by 0
+	errorState, keepError := interpreter.forkWithCondition(zeroCondition)
+
+	if keepError {
+		if errorState.Status == StatusActive {
+			errorState.Status = StatusError
+			errorState.Reason = "integer divided by zero"
+		}
+
+		states = append(states, errorState)
+	}
+
+	return states
+}
+
+func (interpreter *Interpreter) interpretMakeInterfaceForPanic(instr *ssa.MakeInterface) []Interpreter {
+	referrers := instr.Referrers()
+
+	if referrers == nil || len(*referrers) == 0 {
+		return interpreter.stop(StatusUnsupported, "unsupported interface conversion")
+	}
+
+	for _, referrer := range *referrers {
+		if _, ok := referrer.(*ssa.Panic); !ok {
+			return interpreter.stop(
+				StatusUnsupported,
+				"unsupported interface conversoin",
+			)
+		}
+	}
+
+	interpreter.advance()
 
 	return []Interpreter{*interpreter}
 }

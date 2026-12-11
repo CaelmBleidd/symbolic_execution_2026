@@ -96,11 +96,8 @@ func (zt *Z3Translator) VisitBinaryOperation(expr *symbolic.BinaryOperation) int
 	case symbolic.MUL:
 		return left.(z3.Int).Mul(right.(z3.Int))
 
-	case symbolic.DIV:
-		return left.(z3.Int).Div(right.(z3.Int))
-
-	case symbolic.MOD:
-		return left.(z3.Int).Mod(right.(z3.Int))
+	case symbolic.DIV, symbolic.MOD:
+		return zt.translateIntegerDivision(left.(z3.Int), right.(z3.Int), expr.Operator)
 
 	case symbolic.LT:
 		return left.(z3.Int).LT(right.(z3.Int))
@@ -261,5 +258,32 @@ func (zt *Z3Translator) castToZ3Type(value interface{}, targetType symbolic.Expr
 			"unsupported symbolic type: %s",
 			targetType,
 		)
+	}
+}
+
+func (zt *Z3Translator) translateIntegerDivision(left z3.Int, right z3.Int, op symbolic.BinaryOperator) z3.Int {
+	zero := zt.ctx.FromInt(0, zt.ctx.IntSort()).(z3.Int)
+
+	leftNegative := left.LT(zero)
+	rightNegative := right.LT(zero)
+
+	absLeft := leftNegative.IfThenElse(left.Neg(), left).(z3.Int)
+	absRight := rightNegative.IfThenElse(right.Neg(), right).(z3.Int)
+
+	switch op {
+	case symbolic.DIV:
+		quotient := absLeft.Div(absRight)
+
+		differentSigns := leftNegative.Xor(rightNegative)
+
+		return differentSigns.IfThenElse(quotient.Neg(), quotient).(z3.Int)
+
+	case symbolic.MOD:
+		remainder := absLeft.Mod(absRight)
+
+		return leftNegative.IfThenElse(remainder.Neg(), remainder).(z3.Int)
+
+	default:
+		panic(fmt.Sprintf("Unsupported division operation: %s", op))
 	}
 }
