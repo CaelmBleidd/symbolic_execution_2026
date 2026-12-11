@@ -10,16 +10,16 @@ import (
 func main() {
 	source := `
 package main
+func testFunction() int {
+	sum := 0
 
-func testFunction(x int) int {
-	if x > 0 {
-		return x * 2
+	for i := 0; i < 3; i++ {
+		sum += i
 	}
 
-	return -x
+	return sum
 }
 `
-
 	results := internal.Analyse(source, "testFunction")
 
 	if len(results) > 0 {

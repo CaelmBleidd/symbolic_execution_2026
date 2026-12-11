@@ -40,9 +40,12 @@ type CallStackFrame struct {
 	Function    *ssa.Function
 	LocalMemory map[string]symbolic.SymbolicExpression
 	ReturnValue symbolic.SymbolicExpression
-	Block       *ssa.BasicBlock
-	PrevBlock   *ssa.BasicBlock
-	InstrIndex  int
+
+	Block      *ssa.BasicBlock
+	PrevBlock  *ssa.BasicBlock
+	InstrIndex int
+
+	pendingPhi map[string]symbolic.SymbolicExpression
 }
 
 func newInterpreter(
@@ -123,6 +126,7 @@ func (interpreter *Interpreter) jump(block *ssa.BasicBlock) {
 	frame.PrevBlock = frame.Block
 	frame.Block = block
 	frame.InstrIndex = 0
+	frame.pendingPhi = nil
 }
 
 // stop
@@ -154,6 +158,9 @@ func (interpreter *Interpreter) interpretDynamically(element ssa.Instruction) []
 		interpreter.jump(instr.Block().Succs[0])
 
 		return []Interpreter{*interpreter}
+
+	case *ssa.Phi:
+		return interpreter.interpretPhi(instr)
 
 	case *ssa.Return:
 		return interpreter.interpretReturn(instr)
@@ -537,6 +544,7 @@ func (interpreter *Interpreter) fork() Interpreter {
 
 	for i := range result.CallStack {
 		result.CallStack[i].LocalMemory = maps.Clone(interpreter.CallStack[i].LocalMemory)
+		result.CallStack[i].pendingPhi = maps.Clone(interpreter.CallStack[i].pendingPhi)
 	}
 
 	return result
@@ -567,6 +575,98 @@ func (interpreter *Interpreter) forkWithCondition(condition symbolic.SymbolicExp
 
 	return state, true
 
+}
+
+// phi handling
+func (interpreter *Interpreter) preparePhiValues() error {
+	frame := interpreter.currentFrame()
+
+	predIndex := slices.Index(
+		frame.Block.Preds,
+		frame.PrevBlock,
+	)
+
+	if predIndex == -1 {
+		return fmt.Errorf(
+			"cannot find predecessor for block %d",
+			frame.Block.Index,
+		)
+	}
+
+	values := make(map[string]symbolic.SymbolicExpression)
+
+	for _, elem := range frame.Block.Instrs {
+		phi, ok := elem.(*ssa.Phi)
+
+		// All 'phi's instruction at the start of the block.
+		// So when we see another block then break. No more 'phi's instructions
+		if !ok {
+			break
+		}
+
+		if predIndex >= len(phi.Edges) {
+			return fmt.Errorf(
+				"invalid predecessor index for phi %s",
+				phi.Name(),
+			)
+		}
+
+		operand := phi.Edges[predIndex]
+
+		value := interpreter.resolveExpression(operand)
+
+		if value == nil {
+			return fmt.Errorf(
+				"cannot resolve operand for phi %s",
+				phi.Name(),
+			)
+		}
+
+		values[phi.Name()] = value
+	}
+
+	frame.pendingPhi = values
+
+	return nil
+}
+
+func (interpreter *Interpreter) interpretPhi(
+	instr *ssa.Phi,
+) []Interpreter {
+
+	frame := interpreter.currentFrame()
+
+	if frame.InstrIndex == 0 {
+		if err := interpreter.preparePhiValues(); err != nil {
+			return interpreter.stop(
+				StatusUnsupported,
+				err.Error(),
+			)
+		}
+	}
+
+	if _, exists := frame.pendingPhi[instr.Name()]; !exists {
+		return interpreter.stop(
+			StatusUnsupported,
+			fmt.Sprintf(
+				"missing prepared value for phi %s",
+				instr.Name(),
+			),
+		)
+	}
+
+	interpreter.advance()
+
+	if _, ok := interpreter.nextInstruction().(*ssa.Phi); !ok {
+
+		for name, value := range frame.pendingPhi {
+			frame.LocalMemory[name] = value
+		}
+
+		frame.pendingPhi = nil
+	}
+
+	return []Interpreter{*interpreter}
 }
 
 // utils functions
