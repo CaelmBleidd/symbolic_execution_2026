@@ -169,12 +169,10 @@ func (analyser *Analyser) isSAT(condition symbolic.SymbolicExpression) (bool, er
 		return false, errAnalysisTimeout
 	}
 
-	fmt.Printf(
-		"[Step %d] Translating path condition...\n",
-		analyser.Stats.TotalSteps,
-	)
-
-	start := time.Now()
+	// fmt.Printf(
+	// 	"[Step %d] Translating path condition...\n",
+	// 	analyser.Stats.TotalSteps,
+	// )
 
 	value, err := analyser.Z3Translator.TranslateExpression(condition)
 
@@ -182,7 +180,7 @@ func (analyser *Analyser) isSAT(condition symbolic.SymbolicExpression) (bool, er
 		return false, err
 	}
 
-	fmt.Printf("Translation completed: %s\n", time.Since(start))
+	// fmt.Printf("Translation completed: %s\n", time.Since(start))
 
 	constraint, ok := value.(z3.Bool)
 	if !ok {
@@ -201,7 +199,7 @@ func (analyser *Analyser) isSAT(condition symbolic.SymbolicExpression) (bool, er
 
 	ctx := analyser.Z3Translator.GetContext().(*z3.Context)
 
-	fmt.Println("Creating solver...")
+	// fmt.Println("Creating solver...")
 
 	analyser.Z3Translator.SetTimeout(timeoutMs)
 	defer analyser.Z3Translator.SetTimeout(analyser.Config.SolverTimeoutMs)
@@ -213,10 +211,10 @@ func (analyser *Analyser) isSAT(condition symbolic.SymbolicExpression) (bool, er
 
 	analyser.Stats.SolverChecks++
 
-	fmt.Printf(
-		"Solver check #%d started...\n",
-		analyser.Stats.SolverChecks,
-	)
+	// fmt.Printf(
+	// 	"Solver check #%d started...\n",
+	// 	analyser.Stats.SolverChecks,
+	// )
 
 	// fmt.Printf(
 	// 	"Solver request: %s\n",
@@ -224,16 +222,19 @@ func (analyser *Analyser) isSAT(condition symbolic.SymbolicExpression) (bool, er
 	// )
 	// fmt.Println("(check-sat)")
 
-	start = time.Now()
-
 	sat, err := solver.Check()
 
-	fmt.Printf(
-		"Solver check completed: sat=%v, err=%v, elapsed=%s\n",
-		sat,
-		err,
-		time.Since(start),
-	)
+	if err != nil && err.Error() == "timeout" &&
+		time.Until(analyser.deadline) <= 0 {
+		return false, errAnalysisTimeout
+	}
+
+	// fmt.Printf(
+	// 	"Solver check completed: sat=%v, err=%v, elapsed=%s\n",
+	// 	sat,
+	// 	err,
+	// 	time.Since(start),
+	// )
 
 	return sat, err
 }

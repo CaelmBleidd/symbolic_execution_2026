@@ -197,6 +197,26 @@ func (v *dispatchVisitor) VisitLogicalOperation(e *LogicalOperation) interface{}
 	return e
 }
 
+func (v *dispatchVisitor) VisitFloatConstant(expr *FloatConstant) interface{} {
+	return "float_constant"
+}
+
+func (v *dispatchVisitor) VisitFloatNegation(expr *FloatNegation) interface{} {
+	return "float_negation"
+}
+
+func (v *dispatchVisitor) VisitConversion(expr *Conversion) interface{} {
+	return "conversion"
+}
+
+func (v *dispatchVisitor) VisitFloatToIntCheck(expr *FloatToIntCheck) interface{} {
+	return "float_to_int_check"
+}
+
+func (v *dispatchVisitor) VisitStringConstant(expr *StringConstant) interface{} {
+	return "string_constant"
+}
+
 func TestAcceptDispatch(t *testing.T) {
 	x := NewSymbolicVariable("x", IntType)
 	one := NewIntConstant(1)
