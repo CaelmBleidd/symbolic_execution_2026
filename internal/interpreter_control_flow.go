@@ -112,6 +112,8 @@ func (interpreter *Interpreter) forkWithCondition(condition symbolic.SymbolicExp
 		}
 
 		state.Reason = err.Error()
+
+		return state, true
 	}
 
 	return state, sat

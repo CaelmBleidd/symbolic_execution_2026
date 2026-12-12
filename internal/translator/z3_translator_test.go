@@ -34,8 +34,15 @@ func translate[T any](t *testing.T, tr *Z3Translator, expr symbolic.SymbolicExpr
 	return result
 }
 
-func intLit(ctx *z3.Context, n int64) z3.Int {
-	return ctx.FromInt(n, ctx.IntSort()).(z3.Int)
+func intLit(ctx *z3.Context, n int64) z3.BV {
+	return ctx.FromInt(
+		n,
+		ctx.BVSort(symbolic.MachineWordBits),
+	).(z3.BV)
+}
+
+func intVar(ctx *z3.Context, name string) z3.BV {
+	return ctx.BVConst(name, symbolic.MachineWordBits)
 }
 
 func checkSAT(t *testing.T, solver *z3.Solver, want bool) {
@@ -60,14 +67,14 @@ func checkEntailed(t *testing.T, solver *z3.Solver, expected z3.Bool) {
 
 func TestTranslateVariablesAndConstants(t *testing.T) {
 	tr, ctx := newTestTranslator(t)
-	x := translate[z3.Int](t, tr, symbolic.NewSymbolicVariable("x", symbolic.IntType))
+	x := translate[z3.BV](t, tr, symbolic.NewSymbolicVariable("x", symbolic.IntType))
 	flag := translate[z3.Bool](t, tr, symbolic.NewSymbolicVariable("flag", symbolic.BoolType))
 	solver := z3.NewSolver(ctx)
-	checkEntailed(t, solver, x.Eq(ctx.IntConst("x")))
+	checkEntailed(t, solver, x.Eq(intVar(ctx, "x")))
 	checkEntailed(t, solver, flag.Iff(ctx.BoolConst("flag")))
 	for _, n := range []int64{0, 42, -17} {
 		t.Run(fmt.Sprintf("int_%d", n), func(t *testing.T) {
-			value := translate[z3.Int](t, tr, symbolic.NewIntConstant(n))
+			value := translate[z3.BV](t, tr, symbolic.NewIntConstant(n))
 			got, literal, ok := value.AsInt64()
 			if !literal || !ok || got != n {
 				t.Fatalf("integer literal = %d, literal=%v, ok=%v; want %d", got, literal, ok, n)
@@ -103,10 +110,10 @@ func TestTranslateArithmetic(t *testing.T) {
 			x := symbolic.NewSymbolicVariable("x", symbolic.IntType)
 			y := symbolic.NewSymbolicVariable("y", symbolic.IntType)
 			expr := symbolic.NewBinaryOperation(x, y, tc.op)
-			value := translate[z3.Int](t, tr, expr)
+			value := translate[z3.BV](t, tr, expr)
 			solver := z3.NewSolver(ctx)
-			solver.Assert(ctx.IntConst("x").Eq(intLit(ctx, tc.x)))
-			solver.Assert(ctx.IntConst("y").Eq(intLit(ctx, tc.y)))
+			solver.Assert(intVar(ctx, "x").Eq(intLit(ctx, tc.x)))
+			solver.Assert(intVar(ctx, "y").Eq(intLit(ctx, tc.y)))
 			checkEntailed(t, solver, value.Eq(intLit(ctx, tc.want)))
 		})
 	}
@@ -135,8 +142,8 @@ func TestTranslateComparisons(t *testing.T) {
 			for i, inputs := range [][2]int64{{2, 3}, {3, 3}, {3, 2}} {
 				t.Run(fmt.Sprintf("%d_%d", inputs[0], inputs[1]), func(t *testing.T) {
 					solver := z3.NewSolver(ctx)
-					solver.Assert(ctx.IntConst("x").Eq(intLit(ctx, inputs[0])))
-					solver.Assert(ctx.IntConst("y").Eq(intLit(ctx, inputs[1])))
+					solver.Assert(intVar(ctx, "x").Eq(intLit(ctx, inputs[0])))
+					solver.Assert(intVar(ctx, "y").Eq(intLit(ctx, inputs[1])))
 					checkEntailed(t, solver, value.Iff(ctx.FromBool(tc.want[i])))
 				})
 			}
@@ -202,7 +209,7 @@ func TestTranslateNestedConstraintsModel(t *testing.T) {
 		name string
 		want int64
 	}{{"x", 4}, {"y", 3}} {
-		value, ok := model.Eval(ctx.IntConst(tc.name), false).(z3.Int)
+		value, ok := model.Eval(intVar(ctx, tc.name), false).(z3.BV)
 		if !ok {
 			t.Fatalf("model has no integer value for %s", tc.name)
 		}
@@ -232,9 +239,9 @@ func TestTranslateContradiction(t *testing.T) {
 
 func TestTranslatorVariableCacheAndReset(t *testing.T) {
 	tr, ctx := newTestTranslator(t)
-	x1 := translate[z3.Int](t, tr, symbolic.NewSymbolicVariable("x", symbolic.IntType))
-	x2 := translate[z3.Int](t, tr, symbolic.NewSymbolicVariable("x", symbolic.IntType))
-	y := translate[z3.Int](t, tr, symbolic.NewSymbolicVariable("y", symbolic.IntType))
+	x1 := translate[z3.BV](t, tr, symbolic.NewSymbolicVariable("x", symbolic.IntType))
+	x2 := translate[z3.BV](t, tr, symbolic.NewSymbolicVariable("x", symbolic.IntType))
+	y := translate[z3.BV](t, tr, symbolic.NewSymbolicVariable("y", symbolic.IntType))
 	if len(tr.vars) != 2 {
 		t.Fatalf("cache size = %d, want 2", len(tr.vars))
 	}
@@ -250,7 +257,7 @@ func TestTranslatorVariableCacheAndReset(t *testing.T) {
 	if tr.GetContext() != ctx {
 		t.Fatal("Reset() unexpectedly replaced the context")
 	}
-	x3 := translate[z3.Int](t, tr, symbolic.NewSymbolicVariable("x", symbolic.IntType))
+	x3 := translate[z3.BV](t, tr, symbolic.NewSymbolicVariable("x", symbolic.IntType))
 	if len(tr.vars) != 1 {
 		t.Fatalf("cache size after new translation = %d, want 1", len(tr.vars))
 	}
