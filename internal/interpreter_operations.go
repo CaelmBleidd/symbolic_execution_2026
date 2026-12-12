@@ -121,12 +121,7 @@ func (interpreter *Interpreter) interpretBinaryOperation(instr *ssa.BinOp) []Int
 		op,
 	)
 
-	frame := interpreter.currentFrame()
-	frame.LocalMemory[instr.Name()] = result
-
-	interpreter.advance()
-
-	return []Interpreter{*interpreter}
+	return interpreter.complete(instr, result)
 }
 
 func resolveBinaryOperator(
@@ -235,13 +230,7 @@ func (interpreter *Interpreter) interpretBooleanBinaryOperation(instr *ssa.BinOp
 		)
 	}
 
-	frame := interpreter.currentFrame()
-	frame.LocalMemory[instr.Name()] = result
-
-	interpreter.advance()
-
-	return []Interpreter{*interpreter}
-
+	return interpreter.complete(instr, result)
 }
 
 func (interpreter *Interpreter) interpretUnaryOperation(
@@ -332,12 +321,7 @@ func (interpreter *Interpreter) interpretUnaryOperation(
 		)
 	}
 
-	frame := interpreter.currentFrame()
-	frame.LocalMemory[instr.Name()] = result
-
-	interpreter.advance()
-
-	return []Interpreter{*interpreter}
+	return interpreter.complete(instr, result)
 }
 
 // division interpretation
@@ -352,51 +336,21 @@ func (interpreter *Interpreter) interpretDivision(
 		right.Type(),
 	)
 
-	zeroCondition := symbolic.NewBinaryOperation(
-		right,
-		zero,
-		symbolic.EQ,
-	)
-
-	nonZeroCondition := symbolic.NewBinaryOperation(
+	validCondition := symbolic.NewBinaryOperation(
 		right,
 		zero,
 		symbolic.NE,
 	)
 
-	states := make([]Interpreter, 0, 2)
+	result := symbolic.NewBinaryOperation(left, right, op)
 
-	normalState, keepNormal := interpreter.forkWithCondition(
-		nonZeroCondition,
+	return interpreter.completeChecked(
+		instr,
+		result,
+		validCondition,
+		StatusError,
+		"integer divided by zero",
 	)
-
-	// ok
-	if keepNormal {
-		if normalState.Status == StatusActive {
-			result := symbolic.NewBinaryOperation(left, right, op)
-
-			frame := normalState.currentFrame()
-			frame.LocalMemory[instr.Name()] = result
-
-			normalState.advance()
-		}
-
-		states = append(states, normalState)
-	}
-
-	// error: division by 0
-	errorState, keepError := interpreter.forkWithCondition(zeroCondition)
-
-	if keepError {
-		if errorState.Status == StatusActive {
-			errorState.Status = StatusError
-			errorState.Reason = "integer divided by zero"
-		}
-
-		states = append(states, errorState)
-	}
-
-	return states
 }
 
 // shift handling
@@ -406,70 +360,29 @@ func (interpreter *Interpreter) interpretShift(
 	right symbolic.SymbolicExpression,
 	op symbolic.BinaryOperator,
 ) []Interpreter {
+	result := symbolic.NewBinaryOperation(left, right, op)
 
 	_, signed, _ := right.Type().IntegerInfo()
 
-	completeShift := func(state *Interpreter) {
-
-		result := symbolic.NewBinaryOperation(
-			left,
-			right,
-			op,
-		)
-
-		frame := state.currentFrame()
-		frame.LocalMemory[instr.Name()] = result
-
-		state.advance()
-	}
-
 	if !signed {
-		completeShift(interpreter)
-
-		return []Interpreter{*interpreter}
+		return interpreter.complete(instr, result)
 	}
 
-	zero := symbolic.NewMachineIntConstant(
-		0,
-		right.Type(),
-	)
+	zero := symbolic.NewMachineIntConstant(0, right.Type())
 
-	normalCondition := symbolic.NewBinaryOperation(
+	validCondition := symbolic.NewBinaryOperation(
 		right,
 		zero,
 		symbolic.GE,
 	)
 
-	errorCondition := symbolic.NewBinaryOperation(
-		right,
-		zero,
-		symbolic.LT,
+	return interpreter.completeChecked(
+		instr,
+		result,
+		validCondition,
+		StatusError,
+		"negative shift count",
 	)
-
-	states := make([]Interpreter, 0, 2)
-
-	normalState, keepNormal := interpreter.forkWithCondition(normalCondition)
-
-	if keepNormal {
-		if normalState.Status == StatusActive {
-			completeShift(&normalState)
-		}
-
-		states = append(states, normalState)
-	}
-
-	errorState, keepError := interpreter.forkWithCondition(errorCondition)
-
-	if keepError {
-		if errorState.Status == StatusActive {
-			errorState.Status = StatusError
-			errorState.Reason = "negative shift count"
-		}
-
-		states = append(states, errorState)
-	}
-
-	return states
 }
 
 func (interpreter *Interpreter) interpretStringBinaryOperation(
@@ -519,10 +432,5 @@ func (interpreter *Interpreter) interpretStringBinaryOperation(
 		)
 	}
 
-	frame := interpreter.currentFrame()
-	frame.LocalMemory[instr.Name()] = result
-
-	interpreter.advance()
-
-	return []Interpreter{*interpreter}
+	return interpreter.complete(instr, result)
 }

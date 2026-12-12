@@ -141,3 +141,10 @@ func (interpreter *Interpreter) fork() Interpreter {
 
 	return result
 }
+
+func (interpreter *Interpreter) complete(instr ssa.Value, result symbolic.SymbolicExpression) []Interpreter {
+	interpreter.currentFrame().LocalMemory[instr.Name()] = result
+	interpreter.advance()
+
+	return []Interpreter{*interpreter}
+}

@@ -68,7 +68,9 @@ func (interpreter *Interpreter) interptretIf(instr *ssa.If) []Interpreter {
 	trueState, keepTrue := interpreter.forkWithCondition(condition)
 
 	if keepTrue {
-		trueState.jump(instr.Block().Succs[0])
+		if trueState.Status == StatusActive {
+			trueState.jump(instr.Block().Succs[0])
+		}
 
 		states = append(states, trueState)
 	}
@@ -79,7 +81,9 @@ func (interpreter *Interpreter) interptretIf(instr *ssa.If) []Interpreter {
 	)
 
 	if keepFalse {
-		falseState.jump(instr.Block().Succs[1])
+		if falseState.Status == StatusActive {
+			falseState.jump(instr.Block().Succs[1])
+		}
 
 		states = append(states, falseState)
 	}
@@ -108,8 +112,6 @@ func (interpreter *Interpreter) forkWithCondition(condition symbolic.SymbolicExp
 		}
 
 		state.Reason = err.Error()
-
-		return state, true
 	}
 
 	return state, sat
@@ -221,4 +223,46 @@ func (interpreter *Interpreter) interpretMakeInterface(instr *ssa.MakeInterface)
 	interpreter.advance()
 
 	return []Interpreter{*interpreter}
+}
+
+func (interpreter *Interpreter) completeChecked(
+	instr ssa.Value,
+	result symbolic.SymbolicExpression,
+	validCondition symbolic.SymbolicExpression,
+	failureStatus ExecutionStatus,
+	reason string,
+) []Interpreter {
+	states := make([]Interpreter, 0, 2)
+
+	normalState, keepNormal := interpreter.forkWithCondition(validCondition)
+
+	if keepNormal {
+		if normalState.Status == StatusActive {
+			states = append(
+				states,
+				normalState.complete(instr, result)...,
+			)
+		} else {
+			states = append(states, normalState)
+		}
+	}
+
+	invalidCondition := symbolic.NewLogicalOperation(
+		[]symbolic.SymbolicExpression{validCondition},
+		symbolic.NOT,
+	)
+
+	failureState, keepFailure :=
+		interpreter.forkWithCondition(invalidCondition)
+
+	if keepFailure {
+		if failureState.Status == StatusActive {
+			failureState.Status = failureStatus
+			failureState.Reason = reason
+		}
+
+		states = append(states, failureState)
+	}
+
+	return states
 }

@@ -44,12 +44,7 @@ func (interpreter *Interpreter) interpretConvert(instr *ssa.Convert) []Interpret
 		targetType,
 	)
 
-	frame := interpreter.currentFrame()
-	frame.LocalMemory[instr.Name()] = result
-
-	interpreter.advance()
-
-	return []Interpreter{*interpreter}
+	return interpreter.complete(instr, result)
 }
 
 func (interpreter *Interpreter) interpretFloatToIntConversion(
@@ -63,50 +58,15 @@ func (interpreter *Interpreter) interpretFloatToIntConversion(
 		targetType,
 	)
 
-	invalidCondition := symbolic.NewLogicalOperation(
-		[]symbolic.SymbolicExpression{
-			validCondition,
-		},
-		symbolic.NOT,
+	result := symbolic.NewConversion(operand, targetType)
+
+	return interpreter.completeChecked(
+		instr,
+		result,
+		validCondition,
+		StatusUnsupported,
+		"implementation dependent float to integer conversion",
 	)
-
-	states := make([]Interpreter, 0, 2)
-
-	normalState, keepNormal := interpreter.forkWithCondition(validCondition)
-
-	if keepNormal {
-
-		if normalState.Status == StatusActive {
-
-			result := symbolic.NewConversion(
-				operand,
-				targetType,
-			)
-
-			frame := normalState.currentFrame()
-			frame.LocalMemory[instr.Name()] = result
-
-			normalState.advance()
-		}
-
-		states = append(states, normalState)
-	}
-
-	unsupportedState, keepUnsupported := interpreter.forkWithCondition(invalidCondition)
-
-	if keepUnsupported {
-
-		if unsupportedState.Status == StatusActive {
-
-			unsupportedState.Status = StatusUnsupported
-			unsupportedState.Reason =
-				"implementation-dependent float-to-integer conversion"
-		}
-
-		states = append(states, unsupportedState)
-	}
-
-	return states
 }
 
 func (interpreter *Interpreter) interpretChangeType(instr *ssa.ChangeType) []Interpreter {
@@ -130,10 +90,5 @@ func (interpreter *Interpreter) interpretChangeType(instr *ssa.ChangeType) []Int
 		)
 	}
 
-	frame := interpreter.currentFrame()
-	frame.LocalMemory[instr.Name()] = operand
-
-	interpreter.advance()
-
-	return []Interpreter{*interpreter}
+	return interpreter.complete(instr, operand)
 }
