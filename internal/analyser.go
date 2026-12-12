@@ -2,6 +2,7 @@ package internal
 
 import (
 	"container/heap"
+	"errors"
 	"fmt"
 	"symbolic-execution-course/internal/symbolic"
 	"symbolic-execution-course/internal/translator"
@@ -13,8 +14,6 @@ import (
 	"golang.org/x/tools/go/ssa"
 )
 
-const solverTimeoutMs = 2000
-
 type Analyser struct {
 	Package      *ssa.Package
 	StatesQueue  PriorityQueue
@@ -23,7 +22,11 @@ type Analyser struct {
 	Z3Translator *translator.Z3Translator
 	Config       AnalysisConfig
 	Stats        AnalysisStats
+
+	deadline time.Time
 }
+
+var errAnalysisTimeout = errors.New("analysis timeout reached")
 
 func Analyse(source string, functionName string) []Interpreter {
 	return AnalyseWithConfig(
@@ -35,15 +38,36 @@ func Analyse(source string, functionName string) []Interpreter {
 
 func AnalyseWithConfig(source string, functionName string, config AnalysisConfig) []Interpreter {
 
+	builder := ssabuilder.NewBuilder()
+
+	function, err := builder.ParseAndBuildSSA(
+		source,
+		functionName,
+	)
+
+	if err != nil {
+		panic(fmt.Errorf("failed to build SSA: %w", err))
+	}
+
+	return AnalyseFunction(function, config)
+}
+
+func AnalyseFunction(function *ssa.Function, config AnalysisConfig) []Interpreter {
+
 	if config.MaxTotalSteps <= 0 {
 		panic("MaxTotalSteps must be positive")
 	}
 
-	builder := ssabuilder.NewBuilder()
+	if config.SolverTimeoutMs == 0 {
+		config.SolverTimeoutMs = DefaultAnalysisConfig().SolverTimeoutMs
+	}
 
-	function, err := builder.ParseAndBuildSSA(source, functionName)
-	if err != nil {
-		panic(fmt.Errorf("failed to build SSA: %w", err))
+	if config.AnalysisTimeout == 0 {
+		config.AnalysisTimeout = DefaultAnalysisConfig().AnalysisTimeout
+	}
+
+	if config.AnalysisTimeout < 0 {
+		panic("AnalysisTimeout must be positive")
 	}
 
 	startedAt := time.Now()
@@ -55,10 +79,10 @@ func AnalyseWithConfig(source string, functionName string, config AnalysisConfig
 		Results:      make([]Interpreter, 0),
 		Z3Translator: translator.NewZ3Translator(),
 		Config:       config,
+		deadline:     startedAt.Add(config.AnalysisTimeout),
 	}
 
-	ctx := analyser.Z3Translator.GetContext().(*z3.Context)
-	ctx.Config().SetUint("timeout", solverTimeoutMs)
+	analyser.Z3Translator.SetTimeout(config.SolverTimeoutMs)
 
 	heap.Init(&analyser.StatesQueue)
 
@@ -74,7 +98,8 @@ func AnalyseWithConfig(source string, functionName string, config AnalysisConfig
 
 func (analyser *Analyser) run() {
 	for analyser.StatesQueue.Len() > 0 &&
-		analyser.Stats.TotalSteps < analyser.Config.MaxTotalSteps {
+		analyser.Stats.TotalSteps < analyser.Config.MaxTotalSteps &&
+		time.Now().Before(analyser.deadline) {
 
 		item := heap.Pop(&analyser.StatesQueue).(*Item)
 		state := item.value
@@ -100,13 +125,19 @@ func (analyser *Analyser) run() {
 		}
 	}
 
+	reason := "execution limit reached"
+
+	if !time.Now().Before(analyser.deadline) {
+		reason = errAnalysisTimeout.Error()
+	}
+
 	// Saving unexplored states when budged is reached its limit
 	for analyser.StatesQueue.Len() > 0 {
 		item := heap.Pop(&analyser.StatesQueue).(*Item)
 
 		state := item.value
 		state.Status = StatusCutoff
-		state.Reason = "execution limit reached"
+		state.Reason = reason
 		analyser.Results = append(analyser.Results, state)
 	}
 }
@@ -134,19 +165,46 @@ func (analyser *Analyser) isSAT(condition symbolic.SymbolicExpression) (bool, er
 		return false, fmt.Errorf("invalid path condition")
 	}
 
+	if time.Until(analyser.deadline) <= 0 {
+		return false, errAnalysisTimeout
+	}
+
+	fmt.Printf(
+		"[Step %d] Translating path condition...\n",
+		analyser.Stats.TotalSteps,
+	)
+
+	start := time.Now()
+
 	value, err := analyser.Z3Translator.TranslateExpression(condition)
 
 	if err != nil {
 		return false, err
 	}
 
-	constraint, ok := value.(z3.Bool)
+	fmt.Printf("Translation completed: %s\n", time.Since(start))
 
+	constraint, ok := value.(z3.Bool)
 	if !ok {
 		return false, fmt.Errorf("expected z3.Bool, got %T", value)
 	}
 
+	remaining := time.Until(analyser.deadline)
+	if remaining <= 0 {
+		return false, errAnalysisTimeout
+	}
+
+	timeoutMs := min(
+		analyser.Config.SolverTimeoutMs,
+		uint(max(1, remaining.Milliseconds())),
+	)
+
 	ctx := analyser.Z3Translator.GetContext().(*z3.Context)
+
+	fmt.Println("Creating solver...")
+
+	analyser.Z3Translator.SetTimeout(timeoutMs)
+	defer analyser.Z3Translator.SetTimeout(analyser.Config.SolverTimeoutMs)
 
 	// TODO: push, pop ctx
 	solver := z3.NewSolver(ctx)
@@ -155,7 +213,29 @@ func (analyser *Analyser) isSAT(condition symbolic.SymbolicExpression) (bool, er
 
 	analyser.Stats.SolverChecks++
 
-	return solver.Check()
+	fmt.Printf(
+		"Solver check #%d started...\n",
+		analyser.Stats.SolverChecks,
+	)
+
+	// fmt.Printf(
+	// 	"Solver request: %s\n",
+	// 	solver.String(),
+	// )
+	// fmt.Println("(check-sat)")
+
+	start = time.Now()
+
+	sat, err := solver.Check()
+
+	fmt.Printf(
+		"Solver check completed: sat=%v, err=%v, elapsed=%s\n",
+		sat,
+		err,
+		time.Since(start),
+	)
+
+	return sat, err
 }
 
 // debug funcitons

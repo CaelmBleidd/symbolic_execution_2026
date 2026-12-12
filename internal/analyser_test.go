@@ -1,6 +1,10 @@
 package internal
 
-import "testing"
+import (
+	"symbolic-execution-course/internal/symbolic"
+	"testing"
+	"time"
+)
 
 func TestAnalysisCutoff(t *testing.T) {
 	source := `
@@ -88,5 +92,37 @@ func foo(x int) int {
 		if state.Status != StatusCutoff {
 			t.Errorf("expected cutoff, got %s", state.Status)
 		}
+	}
+}
+
+func TestAnalysisTimeout(t *testing.T) {
+	analyser := &Analyser{
+		deadline: time.Now().Add(-time.Second),
+	}
+
+	state := Interpreter{
+		Analyser:      analyser,
+		Status:        StatusActive,
+		PathCondition: symbolic.NewBoolConstant(true),
+	}
+
+	result, keep := state.forkWithCondition(
+		symbolic.NewBoolConstant(true),
+	)
+
+	if !keep {
+		t.Fatal("unfinished state must be preserved")
+	}
+
+	if result.Status != StatusCutoff {
+		t.Fatalf("expected cutoff, got %s", result.Status)
+	}
+
+	if result.Reason != "analysis timeout reached" {
+		t.Errorf("unexpected reason: %s", result.Reason)
+	}
+
+	if analyser.Stats.SolverChecks != 0 {
+		t.Error("solver must not run after analysis timeout")
 	}
 }

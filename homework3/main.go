@@ -10,16 +10,19 @@ import (
 func main() {
 	source := `
 package main
-func testFunction(shift int64) int {
-	if shift < 40 {
-		return 1
+
+func testFunction(n int, condition bool) int {
+	if n > 10 {
+		panic("Assumption violated: n should be less than or equal to 10")
 	}
 
-	if (0x77777777 << shift) == 0x77777770 {
-		return 2
+	result := 0
+	for i := 0; i < n; i++ {
+		if condition && i%2 == 0 {
+			result += i
+		}
 	}
-
-	return 3
+	return result
 }
 `
 	results := internal.Analyse(source, "testFunction")

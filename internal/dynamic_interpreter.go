@@ -172,6 +172,9 @@ func (interpreter *Interpreter) interpretDynamically(element ssa.Instruction) []
 	case *ssa.ChangeType:
 		return interpreter.interpretChangeType(instr)
 
+	case *ssa.MakeInterface:
+		return interpreter.interpretMakeInterface(instr)
+
 	case *ssa.Panic:
 		return interpreter.stop(StatusError, "explicit panic")
 
@@ -786,18 +789,18 @@ func (interpreter *Interpreter) forkWithCondition(condition symbolic.SymbolicExp
 	sat, err := state.Analyser.isSAT(state.PathCondition)
 
 	if err != nil {
-		state.Status = StatusUnknown
+		if err == errAnalysisTimeout {
+			state.Status = StatusCutoff
+		} else {
+			state.Status = StatusUnknown
+		}
+
 		state.Reason = err.Error()
 
 		return state, true
 	}
 
-	if !sat {
-		return state, false
-	}
-
-	return state, true
-
+	return state, sat
 }
 
 // phi handling
@@ -1205,6 +1208,22 @@ func (interpreter *Interpreter) interpretChangeType(instr *ssa.ChangeType) []Int
 
 	frame := interpreter.currentFrame()
 	frame.LocalMemory[instr.Name()] = operand
+
+	interpreter.advance()
+
+	return []Interpreter{*interpreter}
+}
+
+func (interpreter *Interpreter) interpretMakeInterface(instr *ssa.MakeInterface) []Interpreter {
+
+	for _, ref := range *instr.Referrers() {
+		if _, ok := ref.(*ssa.Panic); !ok {
+			return interpreter.stop(
+				StatusUnsupported,
+				"unsupported interface usage",
+			)
+		}
+	}
 
 	interpreter.advance()
 

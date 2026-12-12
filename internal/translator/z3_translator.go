@@ -16,10 +16,15 @@ type Z3Translator struct {
 	vars   map[string]z3.Value // Кэш переменных
 }
 
+const defaultSolverTimeoutMs = 5000
+
 // NewZ3Translator создаёт новый экземпляр Z3 транслятора
 func NewZ3Translator() *Z3Translator {
-	config := &z3.Config{}
+	config := z3.NewContextConfig()
+	config.SetUint("timeout", defaultSolverTimeoutMs)
+
 	ctx := z3.NewContext(config)
+	ctx.SetRoundingMode(z3.RoundToNearestEven)
 
 	return &Z3Translator{
 		ctx:    ctx,
@@ -36,6 +41,10 @@ func (zt *Z3Translator) GetContext() interface{} {
 // Reset сбрасывает состояние транслятора
 func (zt *Z3Translator) Reset() {
 	zt.vars = make(map[string]z3.Value)
+}
+
+func (zt *Z3Translator) SetTimeout(timeoutMs uint) {
+	zt.ctx.Config().SetUint("timeout", timeoutMs)
 }
 
 // Close освобождает ресурсы
@@ -117,8 +126,8 @@ func (zt *Z3Translator) VisitBinaryOperation(
 		)
 	}
 
-	left := expr.Left.Accept(zt).(z3.BV)
-	right := expr.Right.Accept(zt).(z3.BV)
+	left := leftValue.(z3.BV)
+	right := rightValue.(z3.BV)
 
 	_, signed, ok := expr.Left.Type().IntegerInfo()
 
