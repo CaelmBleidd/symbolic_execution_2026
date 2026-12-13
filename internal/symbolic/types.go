@@ -27,11 +27,11 @@ const (
 	Float64Type
 	StringType
 
-	// TODO
-	// RefType
+	RefType
 )
 
 const MachineWordBits = 64
+const RefBits = 64
 
 // String возвращает строковое представление типа
 func (et ExpressionType) String() string {
@@ -68,6 +68,8 @@ func (et ExpressionType) String() string {
 		return "float64"
 	case StringType:
 		return "string"
+	case RefType:
+		return "ref"
 	default:
 		return "unknown"
 	}

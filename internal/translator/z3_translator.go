@@ -99,6 +99,22 @@ func (zt *Z3Translator) VisitBinaryOperation(
 	leftValue := expr.Left.Accept(zt)
 	rightValue := expr.Right.Accept(zt)
 
+	if expr.Left.Type() == symbolic.RefType {
+		left := leftValue.(z3.BV)
+		right := rightValue.(z3.BV)
+
+		switch expr.Operator {
+		case symbolic.EQ:
+			return left.Eq(right)
+
+		case symbolic.NE:
+			return left.NE(right)
+
+		default:
+			panic("unsupported reference operator")
+		}
+	}
+
 	if expr.Left.Type().IsFloat() {
 		return zt.translateFloatBinaryOperation(
 			expr,
@@ -184,6 +200,9 @@ func (zt *Z3Translator) createZ3Variable(name string, exprType symbolic.Expressi
 
 	case symbolic.BoolType:
 		return zt.ctx.BoolConst(name)
+
+	case symbolic.RefType:
+		return zt.ctx.BVConst(name, symbolic.RefBits)
 
 	default:
 		panic(fmt.Sprintf(

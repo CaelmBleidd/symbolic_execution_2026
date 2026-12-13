@@ -18,4 +18,7 @@ type Visitor interface {
 
 	// strings
 	VisitStringConstant(expr *StringConstant) interface{}
+
+	// refs
+	VisitRef(expr *Ref) interface{}
 }

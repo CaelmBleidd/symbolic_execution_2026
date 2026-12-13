@@ -217,6 +217,11 @@ func (v *dispatchVisitor) VisitStringConstant(expr *StringConstant) interface{} 
 	return "string_constant"
 }
 
+func (v *dispatchVisitor) VisitRef(expr *Ref) interface{} {
+	v.method = "ref"
+	return expr
+}
+
 func TestAcceptDispatch(t *testing.T) {
 	x := NewSymbolicVariable("x", IntType)
 	one := NewIntConstant(1)
@@ -230,6 +235,7 @@ func TestAcceptDispatch(t *testing.T) {
 		{"bool", b},
 		{"binary", NewBinaryOperation(x, one, ADD)},
 		{"logical", NewLogicalOperation([]SymbolicExpression{b}, NOT)},
+		{"ref", NewConcreteRef(42)},
 	}
 	for _, tc := range tests {
 		t.Run(tc.method, func(t *testing.T) {
