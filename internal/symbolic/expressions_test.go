@@ -222,10 +222,34 @@ func (v *dispatchVisitor) VisitRef(expr *Ref) interface{} {
 	return expr
 }
 
+func (v *dispatchVisitor) VisitArrayVariable(e *ArrayVariable) interface{} {
+	v.method = "array_variable"
+	return e
+}
+
+func (v *dispatchVisitor) VisitConstantArray(e *ConstantArray) interface{} {
+	v.method = "constant_array"
+	return e
+}
+
+func (v *dispatchVisitor) VisitArraySelect(e *ArraySelect) interface{} {
+	v.method = "array_select"
+	return e
+}
+
+func (v *dispatchVisitor) VisitArrayStore(e *ArrayStore) interface{} {
+	v.method = "array_store"
+	return e
+}
+
 func TestAcceptDispatch(t *testing.T) {
 	x := NewSymbolicVariable("x", IntType)
 	one := NewIntConstant(1)
 	b := NewBoolConstant(true)
+	array := NewArrayVariable(
+		"A",
+		NewArraySort(IntType, ScalarSort(IntType)),
+	)
 	tests := []struct {
 		method string
 		expr   SymbolicExpression
@@ -236,6 +260,10 @@ func TestAcceptDispatch(t *testing.T) {
 		{"binary", NewBinaryOperation(x, one, ADD)},
 		{"logical", NewLogicalOperation([]SymbolicExpression{b}, NOT)},
 		{"ref", NewConcreteRef(42)},
+		{"array_variable", array},
+		{"constant_array", NewConstantArray(IntType, one)},
+		{"array_select", NewArraySelect(array, one)},
+		{"array_store", NewArrayStore(array, one, one)},
 	}
 	for _, tc := range tests {
 		t.Run(tc.method, func(t *testing.T) {
