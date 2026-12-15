@@ -11,7 +11,8 @@ type Sort struct {
 func ScalarSort(t ExpressionType) Sort {
 	if !t.IsNumeric() &&
 		t != BoolType &&
-		t != RefType {
+		t != RefType &&
+		t != StringType {
 
 		panic(fmt.Sprintf("unsupported scalar sort: %s", t))
 	}

@@ -134,13 +134,6 @@ func (zt *Z3Translator) VisitFloatToIntCheck(expr *symbolic.FloatToIntCheck) int
 	)
 }
 
-func (zt *Z3Translator) VisitStringConstant(expr *symbolic.StringConstant) interface{} {
-
-	return fmt.Errorf(
-		"SMT translation of strings is not supported",
-	)
-}
-
 func (zt *Z3Translator) floatSort(
 	exprType symbolic.ExpressionType,
 ) z3.Sort {

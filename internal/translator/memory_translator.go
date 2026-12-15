@@ -43,6 +43,10 @@ func (zt *Z3Translator) VisitArrayStore(expr *symbolic.ArrayStore) interface{} {
 	return array.Store(index, value)
 }
 
+func (zt *Z3Translator) VisitRefAddress(expr *symbolic.RefAddress) interface{} {
+	return expr.Reference.Accept(zt)
+}
+
 func (zt *Z3Translator) translateSort(sort symbolic.Sort) z3.Sort {
 	exprType := sort.Type()
 
@@ -72,6 +76,9 @@ func (zt *Z3Translator) translateSort(sort symbolic.Sort) z3.Sort {
 
 	case symbolic.RefType:
 		return zt.ctx.BVSort(symbolic.RefBits)
+
+	case symbolic.StringType:
+		return zt.ctx.BVSort(64)
 
 	default:
 		panic(fmt.Sprintf(

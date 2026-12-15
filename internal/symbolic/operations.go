@@ -25,7 +25,9 @@ func NewBinaryOperation(left, right SymbolicExpression, op BinaryOperator) *Bina
 
 	case EQ, NE:
 		if leftType != rightType ||
-			(!leftType.IsNumeric() && leftType != RefType) {
+			(!leftType.IsNumeric() &&
+				leftType != RefType &&
+				leftType != StringType) {
 
 			panic(fmt.Sprintf(
 				"operator %s requires matching numeric or reference types, got %s and %s",

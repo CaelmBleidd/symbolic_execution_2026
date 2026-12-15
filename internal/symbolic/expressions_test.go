@@ -242,6 +242,11 @@ func (v *dispatchVisitor) VisitArrayStore(e *ArrayStore) interface{} {
 	return e
 }
 
+func (v *dispatchVisitor) VisitRefAddress(expr *RefAddress) interface{} {
+	v.method = "ref_address"
+	return expr
+}
+
 func TestAcceptDispatch(t *testing.T) {
 	x := NewSymbolicVariable("x", IntType)
 	one := NewIntConstant(1)
@@ -264,6 +269,7 @@ func TestAcceptDispatch(t *testing.T) {
 		{"constant_array", NewConstantArray(IntType, one)},
 		{"array_select", NewArraySelect(array, one)},
 		{"array_store", NewArrayStore(array, one, one)},
+		{"ref_address", NewRefAddress(NewConcreteRef(42))},
 	}
 	for _, tc := range tests {
 		t.Run(tc.method, func(t *testing.T) {

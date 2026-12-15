@@ -57,3 +57,30 @@ func (ref *Ref) String() string {
 func (ref *Ref) Accept(visitor Visitor) interface{} {
 	return visitor.VisitRef(ref)
 }
+
+// numeric address value
+type RefAddress struct {
+	Reference SymbolicExpression
+}
+
+func NewRefAddress(ref SymbolicExpression) *RefAddress {
+	if ref == nil || ref.Type() != RefType {
+		panic("expected reference expression")
+	}
+
+	return &RefAddress{
+		Reference: ref,
+	}
+}
+
+func (ra *RefAddress) Type() ExpressionType {
+	return Uint64Type
+}
+
+func (ra *RefAddress) String() string {
+	return "addr(" + ra.Reference.String() + ")"
+}
+
+func (ra *RefAddress) Accept(visitor Visitor) interface{} {
+	return visitor.VisitRefAddress(ra)
+}

@@ -10,9 +10,10 @@ import (
 
 // Z3Translator транслирует символьные выражения в Z3 формулы
 type Z3Translator struct {
-	ctx    *z3.Context
-	config *z3.Config
-	vars   map[string]z3.Value // Кэш переменных
+	ctx     *z3.Context
+	config  *z3.Config
+	vars    map[string]z3.Value // Кэш переменных
+	strings *StringInterner
 }
 
 const defaultSolverTimeoutMs = 5000
@@ -26,9 +27,10 @@ func NewZ3Translator() *Z3Translator {
 	ctx.SetRoundingMode(z3.RoundToNearestEven)
 
 	return &Z3Translator{
-		ctx:    ctx,
-		config: config,
-		vars:   make(map[string]z3.Value),
+		ctx:     ctx,
+		config:  config,
+		vars:    make(map[string]z3.Value),
+		strings: NewStringInterner(),
 	}
 }
 
@@ -99,7 +101,8 @@ func (zt *Z3Translator) VisitBinaryOperation(
 	leftValue := expr.Left.Accept(zt)
 	rightValue := expr.Right.Accept(zt)
 
-	if expr.Left.Type() == symbolic.RefType {
+	if expr.Left.Type() == symbolic.RefType ||
+		expr.Left.Type() == symbolic.StringType {
 		left := leftValue.(z3.BV)
 		right := rightValue.(z3.BV)
 
@@ -203,6 +206,9 @@ func (zt *Z3Translator) createZ3Variable(name string, exprType symbolic.Expressi
 
 	case symbolic.RefType:
 		return zt.ctx.BVConst(name, symbolic.RefBits)
+
+	case symbolic.StringType:
+		return zt.ctx.BVConst(name, 64)
 
 	default:
 		panic(fmt.Sprintf(

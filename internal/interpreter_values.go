@@ -125,67 +125,8 @@ func resolveConstant(value *ssa.Const) symbolic.SymbolicExpression {
 	}
 }
 
-// maps Go type to symbolic types
-func resolveType(t types.Type) (
-	symbolic.ExpressionType,
-	bool,
-) {
-
-	basic, ok := t.Underlying().(*types.Basic)
-
-	if !ok {
-		return 0, false
-	}
-
-	switch basic.Kind() {
-	case types.Int, types.UntypedInt:
-		return symbolic.IntType, true
-
-	case types.Int8:
-		return symbolic.Int8Type, true
-
-	case types.Int16:
-		return symbolic.Int16Type, true
-
-	case types.Int32, types.UntypedRune:
-		return symbolic.Int32Type, true
-
-	case types.Int64:
-		return symbolic.Int64Type, true
-
-	case types.Uint:
-		return symbolic.UintType, true
-
-	case types.Uint8:
-		return symbolic.Uint8Type, true
-
-	case types.Uint16:
-		return symbolic.Uint16Type, true
-
-	case types.Uint32:
-		return symbolic.Uint32Type, true
-
-	case types.Uint64:
-		return symbolic.Uint64Type, true
-
-	case types.Uintptr:
-		return symbolic.UintptrType, true
-
-	case types.Bool, types.UntypedBool:
-		return symbolic.BoolType, true
-
-	case types.Float32:
-		return symbolic.Float32Type, true
-
-	case types.Float64, types.UntypedFloat:
-		return symbolic.Float64Type, true
-
-	case types.String, types.UntypedString:
-		return symbolic.StringType, true
-
-	default:
-		return 0, false
-	}
+func resolveType(t types.Type) (symbolic.ExpressionType, bool) {
+	return symbolic.ResolveType(t)
 }
 
 // utils functions
