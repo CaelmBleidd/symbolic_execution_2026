@@ -15,6 +15,9 @@ type Translator interface {
 
 	// Reset сбрасывает состояние транслятора
 	Reset()
+
+	// Request timeout setter
+	SetTimeout(timeoutMs uint)
 }
 
 // ExpressionTranslator базовый интерфейс для трансляции выражений

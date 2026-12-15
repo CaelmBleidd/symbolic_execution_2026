@@ -7,5 +7,15 @@ type Visitor interface {
 	VisitBoolConstant(expr *BoolConstant) interface{}
 	VisitBinaryOperation(expr *BinaryOperation) interface{}
 	VisitLogicalOperation(expr *LogicalOperation) interface{}
-	// TODO: Добавьте методы для других типов выражений по мере необходимости
+
+	// floating point
+	VisitFloatConstant(expr *FloatConstant) interface{}
+	VisitFloatNegation(expr *FloatNegation) interface{}
+
+	// conversions
+	VisitConversion(expr *Conversion) interface{}
+	VisitFloatToIntCheck(expr *FloatToIntCheck) interface{}
+
+	// strings
+	VisitStringConstant(expr *StringConstant) interface{}
 }
