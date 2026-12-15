@@ -29,9 +29,14 @@ type Memory interface {
 
 	Constraints() []symbolic.SymbolicExpression
 
-	AssignToArray(ref *symbolic.Ref, index int, value symbolic.SymbolicExpression)
+	// arrays
+	AllocateArray(elementType types.Type, length symbolic.SymbolicExpression) *symbolic.Ref
 
-	GetFromArray(ref *symbolic.Ref, index int) symbolic.SymbolicExpression
+	AssignToArray(ref *symbolic.Ref, elementType types.Type, index, value symbolic.SymbolicExpression)
+
+	GetFromArray(ref *symbolic.Ref, elementType types.Type, index symbolic.SymbolicExpression) symbolic.SymbolicExpression
+
+	GetArrayLength(ref *symbolic.Ref) symbolic.SymbolicExpression
 }
 
 type SymbolicMemory struct {
@@ -66,6 +71,13 @@ func (mem *SymbolicMemory) allocateRef() *symbolic.Ref {
 // zero init object
 func (mem *SymbolicMemory) Allocate(tpe types.Type) *symbolic.Ref {
 	fieldCount := 1
+
+	if arr, ok := tpe.Underlying().(*types.Array); ok {
+		return mem.AllocateArray(
+			arr.Elem(),
+			symbolic.NewIntConstant(arr.Len()),
+		)
+	}
 
 	if st, ok := tpe.Underlying().(*types.Struct); ok {
 		fieldCount = st.NumFields()
@@ -170,12 +182,4 @@ func (mem *SymbolicMemory) addInputRefConstraint(ref symbolic.SymbolicExpression
 
 func (mem *SymbolicMemory) Constraints() []symbolic.SymbolicExpression {
 	return slices.Clone(mem.constraints)
-}
-
-func (mem *SymbolicMemory) AssignToArray(ref *symbolic.Ref, index int, value symbolic.SymbolicExpression) {
-	panic("array memory not implemented")
-}
-
-func (mem *SymbolicMemory) GetFromArray(ref *symbolic.Ref, index int) symbolic.SymbolicExpression {
-	panic("array memory not implemented")
 }

@@ -7,7 +7,16 @@ import (
 	"symbolic-execution-course/internal/symbolic"
 )
 
+type RegionKind int
+
+const (
+	FieldRegion RegionKind = iota
+	ArrayDataRegion
+	ArrayLengthRegion
+)
+
 type RegionKey struct {
+	Kind       RegionKind
 	TypeID     int
 	FieldIndex int
 }
@@ -72,7 +81,8 @@ func (mem *SymbolicMemory) getRegion(key RegionKey, sort symbolic.Sort) region {
 	}
 
 	name := fmt.Sprintf(
-		"heap_%d_%d",
+		"heap_%d_%d_%d",
+		key.Kind,
 		key.TypeID,
 		key.FieldIndex,
 	)
@@ -93,6 +103,7 @@ func (mem *SymbolicMemory) fieldRegion(objectType types.Type, fieldIdx int) (Reg
 	tpe := fieldType(objectType, fieldIdx)
 
 	key := RegionKey{
+		Kind:       FieldRegion,
 		TypeID:     mem.registry.id(objectType),
 		FieldIndex: fieldIdx,
 	}
@@ -100,6 +111,33 @@ func (mem *SymbolicMemory) fieldRegion(objectType types.Type, fieldIdx int) (Reg
 	sort := symbolic.NewArraySort(
 		symbolic.RefType,
 		symbolic.ScalarSort(tpe),
+	)
+
+	return key, mem.getRegion(key, sort)
+}
+
+func (mem *SymbolicMemory) arrayDataRegion(elementType types.Type) (RegionKey, region) {
+	key := RegionKey{
+		Kind:   ArrayDataRegion,
+		TypeID: mem.registry.id(elementType),
+	}
+
+	rowSort := symbolic.NewArraySort(
+		symbolic.IntType,
+		symbolic.ScalarSort(scalarType(elementType)),
+	)
+
+	sort := symbolic.NewArraySort(symbolic.RefType, rowSort)
+
+	return key, mem.getRegion(key, sort)
+}
+
+func (mem *SymbolicMemory) arrayLengthRegion() (RegionKey, region) {
+	key := RegionKey{Kind: ArrayLengthRegion}
+
+	sort := symbolic.NewArraySort(
+		symbolic.RefType,
+		symbolic.ScalarSort(symbolic.IntType),
 	)
 
 	return key, mem.getRegion(key, sort)
