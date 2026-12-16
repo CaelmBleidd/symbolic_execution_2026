@@ -80,7 +80,6 @@ func TestHomework3Examples(t *testing.T) {
 
 			t.Logf("states: %v", counts)
 
-			t.Logf("States: %v", counts)
 			t.Logf(
 				"Steps: %d, solver checks: %d, elapsed: %s",
 				stats.TotalSteps,

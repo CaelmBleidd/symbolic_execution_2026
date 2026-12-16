@@ -4,26 +4,19 @@ import (
 	"fmt"
 	"go/token"
 	"go/types"
+	"testing"
+
 	"symbolic-execution-course/internal/symbolic"
 	"symbolic-execution-course/internal/translator"
-	"testing"
 
 	"github.com/ebukreev/go-z3/z3"
 )
 
 func structOf(fieldTypes ...types.Type) *types.Struct {
 	fields := make([]*types.Var, len(fieldTypes))
-
 	for i, tpe := range fieldTypes {
-		fields[i] = types.NewField(
-			token.NoPos,
-			nil,
-			fmt.Sprintf("F%d", i),
-			tpe,
-			false,
-		)
+		fields[i] = types.NewField(token.NoPos, nil, fmt.Sprintf("F%d", i), tpe, false)
 	}
-
 	return types.NewStruct(fields, nil)
 }
 
@@ -33,8 +26,7 @@ func newMemorySolver(t *testing.T, mem Memory) (*translator.Z3Translator, *z3.So
 	tr := translator.NewZ3Translator()
 	t.Cleanup(tr.Close)
 
-	ctx := tr.GetContext().(*z3.Context)
-	solver := z3.NewSolver(ctx)
+	solver := z3.NewSolver(tr.GetContext().(*z3.Context))
 
 	for _, condition := range mem.Constraints() {
 		assertCondition(t, tr, solver, condition)
@@ -43,12 +35,7 @@ func newMemorySolver(t *testing.T, mem Memory) (*translator.Z3Translator, *z3.So
 	return tr, solver
 }
 
-func assertCondition(
-	t *testing.T,
-	tr *translator.Z3Translator,
-	solver *z3.Solver,
-	expr symbolic.SymbolicExpression,
-) {
+func assertCondition(t *testing.T, tr *translator.Z3Translator, solver *z3.Solver, expr symbolic.SymbolicExpression) {
 	t.Helper()
 
 	value, err := tr.TranslateExpression(expr)
@@ -73,21 +60,11 @@ func checkSAT(t *testing.T, solver *z3.Solver, want bool) {
 	}
 
 	if sat != want {
-		t.Fatalf(
-			"SAT = %v, want %v\n%s",
-			sat,
-			want,
-			solver,
-		)
+		t.Fatalf("SAT = %v, want %v\n%s", sat, want, solver)
 	}
 }
 
-func checkEntailed(
-	t *testing.T,
-	tr *translator.Z3Translator,
-	solver *z3.Solver,
-	expr symbolic.SymbolicExpression,
-) {
+func checkEntailed(t *testing.T, tr *translator.Z3Translator, solver *z3.Solver, expr symbolic.SymbolicExpression) {
 	t.Helper()
 
 	checkSAT(t, solver, true)
@@ -95,38 +72,24 @@ func checkEntailed(
 	solver.Push()
 	defer solver.Pop()
 
-	assertCondition(
-		t,
-		tr,
-		solver,
-		symbolic.NewLogicalOperation(
-			[]symbolic.SymbolicExpression{expr},
-			symbolic.NOT,
-		),
+	negated := symbolic.NewLogicalOperation(
+		[]symbolic.SymbolicExpression{expr}, symbolic.NOT,
 	)
 
+	assertCondition(t, tr, solver, negated)
 	checkSAT(t, solver, false)
 }
 
-func eq(
-	left, right symbolic.SymbolicExpression,
-) symbolic.SymbolicExpression {
-	return symbolic.NewBinaryOperation(
-		left, right, symbolic.EQ,
-	)
+func eq(left, right symbolic.SymbolicExpression) symbolic.SymbolicExpression {
+	return symbolic.NewBinaryOperation(left, right, symbolic.EQ)
 }
 
-func ne(
-	left, right symbolic.SymbolicExpression,
-) symbolic.SymbolicExpression {
-	return symbolic.NewBinaryOperation(
-		left, right, symbolic.NE,
-	)
+func ne(left, right symbolic.SymbolicExpression) symbolic.SymbolicExpression {
+	return symbolic.NewBinaryOperation(left, right, symbolic.NE)
 }
 
 func TestAllocateDefaultValues(t *testing.T) {
 	mem := NewSymbolicMemory()
-
 	tpe := structOf(
 		types.Typ[types.Int],
 		types.Typ[types.Bool],
@@ -145,143 +108,51 @@ func TestAllocateDefaultValues(t *testing.T) {
 
 	tr, solver := newMemorySolver(t, mem)
 
-	checkEntailed(
-		t, tr, solver,
-		eq(number, symbolic.NewIntConstant(0)),
-	)
-
-	checkEntailed(
-		t, tr, solver,
-		symbolic.NewLogicalOperation(
-			[]symbolic.SymbolicExpression{flag},
-			symbolic.NOT,
-		),
-	)
-
-	checkEntailed(
-		t, tr, solver,
-		eq(
-			weight,
-			symbolic.NewFloatConstant(
-				0,
-				symbolic.Float64Type,
-			),
-		),
-	)
-
-	checkEntailed(
-		t, tr, solver,
-		eq(name, symbolic.NewStringConstant("")),
-	)
-
-	checkEntailed(
-		t, tr, solver,
-		eq(ptr, symbolic.NewNullRef()),
+	checkEntailed(t, tr, solver, eq(number, symbolic.NewIntConstant(0)))
+	checkEntailed(t, tr, solver, eq(weight, symbolic.NewFloatConstant(0, symbolic.Float64Type)))
+	checkEntailed(t, tr, solver, eq(name, symbolic.NewStringConstant("")))
+	checkEntailed(t, tr, solver, eq(ptr, symbolic.NewNullRef()))
+	checkEntailed(t, tr, solver,
+		symbolic.NewLogicalOperation([]symbolic.SymbolicExpression{flag}, symbolic.NOT),
 	)
 }
 
 func TestFieldReadWrite(t *testing.T) {
 	mem := NewSymbolicMemory()
-
-	tpe := structOf(
-		types.Typ[types.String],
-		types.Typ[types.Int],
-	)
-
-	p := mem.Allocate(tpe)
-
-	mem.AssignField(
-		p, tpe, 0,
-		symbolic.NewStringConstant("Alice"),
-	)
-
-	mem.AssignField(
-		p, tpe, 1,
-		symbolic.NewIntConstant(25),
-	)
-
-	name := mem.GetFieldValue(p, tpe, 0)
-	age := mem.GetFieldValue(p, tpe, 1)
-
-	tr, solver := newMemorySolver(t, mem)
-
-	checkEntailed(
-		t, tr, solver,
-		eq(name, symbolic.NewStringConstant("Alice")),
-	)
-
-	checkEntailed(
-		t, tr, solver,
-		eq(age, symbolic.NewIntConstant(25)),
-	)
-}
-
-func TestFieldIndependence(t *testing.T) {
-	mem := NewSymbolicMemory()
-
-	tpe := structOf(
-		types.Typ[types.Int],
-		types.Typ[types.Int],
-	)
+	tpe := structOf(types.Typ[types.Int], types.Typ[types.Int], types.Typ[types.String])
 
 	p := mem.Allocate(tpe)
 	q := mem.Allocate(tpe)
 
-	mem.AssignField(
-		p, tpe, 0,
-		symbolic.NewIntConstant(10),
-	)
+	mem.AssignField(p, tpe, 0, symbolic.NewIntConstant(10))
+	mem.AssignField(p, tpe, 2, symbolic.NewStringConstant("Alice"))
 
-	pFirst := mem.GetFieldValue(p, tpe, 0)
-	pSecond := mem.GetFieldValue(p, tpe, 1)
-	qFirst := mem.GetFieldValue(q, tpe, 0)
+	number := mem.GetFieldValue(p, tpe, 0)
+	second := mem.GetFieldValue(p, tpe, 1)
+	name := mem.GetFieldValue(p, tpe, 2)
+	other := mem.GetFieldValue(q, tpe, 0)
 
 	tr, solver := newMemorySolver(t, mem)
 
-	checkEntailed(
-		t, tr, solver,
-		eq(pFirst, symbolic.NewIntConstant(10)),
-	)
-
-	checkEntailed(
-		t, tr, solver,
-		eq(pSecond, symbolic.NewIntConstant(0)),
-	)
-
-	checkEntailed(
-		t, tr, solver,
-		eq(qFirst, symbolic.NewIntConstant(0)),
-	)
+	checkEntailed(t, tr, solver, eq(number, symbolic.NewIntConstant(10)))
+	checkEntailed(t, tr, solver, eq(second, symbolic.NewIntConstant(0)))
+	checkEntailed(t, tr, solver, eq(name, symbolic.NewStringConstant("Alice")))
+	checkEntailed(t, tr, solver, eq(other, symbolic.NewIntConstant(0)))
 }
 
 func TestRegionIdentity(t *testing.T) {
 	mem := NewSymbolicMemory()
+	st := structOf(types.Typ[types.Int])
 
-	a := types.NewNamed(
-		types.NewTypeName(
-			token.NoPos, nil, "A", nil,
-		),
-		structOf(types.Typ[types.Int]),
-		nil,
-	)
-
-	b := types.NewNamed(
-		types.NewTypeName(
-			token.NoPos, nil, "B", nil,
-		),
-		structOf(types.Typ[types.Int]),
-		nil,
-	)
+	a := types.NewNamed(types.NewTypeName(token.NoPos, nil, "A", nil), st, nil)
+	b := types.NewNamed(types.NewTypeName(token.NoPos, nil, "B", nil), st, nil)
 
 	mem.Allocate(a)
 	mem.Allocate(a)
 	mem.Allocate(b)
 
 	if len(mem.regions) != 2 {
-		t.Fatalf(
-			"expected 2 regions, got %d",
-			len(mem.regions),
-		)
+		t.Fatalf("expected 2 regions, got %d", len(mem.regions))
 	}
 }
 
@@ -289,7 +160,6 @@ func TestFreshAllocation(t *testing.T) {
 	mem := NewSymbolicMemory()
 
 	p := mem.NewInputRef("p")
-
 	q := mem.Allocate(types.Typ[types.Int])
 	r := mem.Allocate(types.Typ[types.Int])
 
@@ -298,136 +168,75 @@ func TestFreshAllocation(t *testing.T) {
 	checkEntailed(t, tr, solver, ne(p, q))
 	checkEntailed(t, tr, solver, ne(p, r))
 	checkEntailed(t, tr, solver, ne(q, r))
-
-	checkEntailed(
-		t, tr, solver,
-		ne(q, symbolic.NewNullRef()),
-	)
+	checkEntailed(t, tr, solver, ne(q, symbolic.NewNullRef()))
 }
 
 func TestInputObjectFieldIsSymbolic(t *testing.T) {
 	mem := NewSymbolicMemory()
-
 	tpe := structOf(types.Typ[types.Int])
 
 	p := mem.NewInputRef("p")
-
 	value := mem.GetFieldValue(p, tpe, 0)
 
 	tr, solver := newMemorySolver(t, mem)
-
-	assertCondition(
-		t, tr, solver,
-		ne(p, symbolic.NewNullRef()),
-	)
+	assertCondition(t, tr, solver, ne(p, symbolic.NewNullRef()))
 
 	for _, n := range []int64{0, 10, -5} {
 		solver.Push()
-
-		assertCondition(
-			t, tr, solver,
-			eq(value, symbolic.NewIntConstant(n)),
-		)
-
+		assertCondition(t, tr, solver, eq(value, symbolic.NewIntConstant(n)))
 		checkSAT(t, solver, true)
-
 		solver.Pop()
 	}
 }
 
 func TestInputReferenceFieldFreshness(t *testing.T) {
 	mem := NewSymbolicMemory()
-
-	tpe := structOf(
-		types.NewPointer(types.Typ[types.Int]),
-	)
+	tpe := structOf(types.NewPointer(types.Typ[types.Int]))
 
 	p := mem.NewInputRef("p")
-
 	fresh := mem.Allocate(types.Typ[types.Int])
 
 	oldValue := mem.GetFieldValue(p, tpe, 0)
-
-	mem.AssignField(
-		p, tpe, 0,
-		fresh,
-	)
-
+	mem.AssignField(p, tpe, 0, fresh)
 	newValue := mem.GetFieldValue(p, tpe, 0)
 
 	tr, solver := newMemorySolver(t, mem)
+	assertCondition(t, tr, solver, ne(p, symbolic.NewNullRef()))
 
-	assertCondition(
-		t, tr, solver,
-		ne(p, symbolic.NewNullRef()),
-	)
-
-	checkEntailed(
-		t, tr, solver,
-		ne(oldValue, fresh),
-	)
-
-	checkEntailed(
-		t, tr, solver,
-		eq(newValue, fresh),
-	)
+	checkEntailed(t, tr, solver, ne(oldValue, fresh))
+	checkEntailed(t, tr, solver, eq(newValue, fresh))
 }
 
 func TestFieldAliasing(t *testing.T) {
 	mem := NewSymbolicMemory()
-
 	tpe := structOf(types.Typ[types.Int])
 
 	p := mem.NewInputRef("p")
 	q := mem.NewInputRef("q")
 
-	mem.AssignField(
-		q, tpe, 0,
-		symbolic.NewIntConstant(5),
-	)
-
-	mem.AssignField(
-		p, tpe, 0,
-		symbolic.NewIntConstant(2),
-	)
+	mem.AssignField(q, tpe, 0, symbolic.NewIntConstant(5))
+	mem.AssignField(p, tpe, 0, symbolic.NewIntConstant(2))
 
 	result := mem.GetFieldValue(q, tpe, 0)
 
 	tr, solver := newMemorySolver(t, mem)
+	assertCondition(t, tr, solver, ne(p, symbolic.NewNullRef()))
+	assertCondition(t, tr, solver, ne(q, symbolic.NewNullRef()))
 
-	assertCondition(
-		t, tr, solver,
-		ne(p, symbolic.NewNullRef()),
-	)
+	tests := []struct {
+		condition symbolic.SymbolicExpression
+		want      int64
+	}{
+		{eq(p, q), 2},
+		{ne(p, q), 5},
+	}
 
-	assertCondition(
-		t, tr, solver,
-		ne(q, symbolic.NewNullRef()),
-	)
-
-	// p and q refer to the same object.
-	solver.Push()
-
-	assertCondition(t, tr, solver, eq(p, q))
-
-	checkEntailed(
-		t, tr, solver,
-		eq(result, symbolic.NewIntConstant(2)),
-	)
-
-	solver.Pop()
-
-	// p and q refer to different objects.
-	solver.Push()
-
-	assertCondition(t, tr, solver, ne(p, q))
-
-	checkEntailed(
-		t, tr, solver,
-		eq(result, symbolic.NewIntConstant(5)),
-	)
-
-	solver.Pop()
+	for _, tc := range tests {
+		solver.Push()
+		assertCondition(t, tr, solver, tc.condition)
+		checkEntailed(t, tr, solver, eq(result, symbolic.NewIntConstant(tc.want)))
+		solver.Pop()
+	}
 }
 
 func TestMemoryClone(t *testing.T) {
@@ -435,42 +244,30 @@ func TestMemoryClone(t *testing.T) {
 	tpe := types.Typ[types.Int]
 
 	p := mem.Allocate(tpe)
-
-	a := mem.AllocateArray(
-		tpe, symbolic.NewIntConstant(5),
-	)
+	a := mem.AllocateArray(tpe, symbolic.NewIntConstant(5))
 	index := symbolic.NewIntConstant(0)
 
 	clone := mem.Clone()
 
-	clone.AssignField(
-		p, tpe, 0, symbolic.NewIntConstant(10),
-	)
-	clone.AssignToArray(
-		a, tpe, index, symbolic.NewIntConstant(20),
-	)
+	clone.AssignField(p, tpe, 0, symbolic.NewIntConstant(10))
+	clone.AssignToArray(a, tpe, index, symbolic.NewIntConstant(20))
 
-	tr, solver := newMemorySolver(t, mem)
+	tests := []struct {
+		memory Memory
+		field  int64
+		array  int64
+	}{
+		{mem, 0, 0},
+		{clone, 10, 20},
+	}
 
-	checkEntailed(t, tr, solver,
-		eq(mem.GetFieldValue(p, tpe, 0),
-			symbolic.NewIntConstant(0)),
-	)
+	for _, tc := range tests {
+		field := tc.memory.GetFieldValue(p, tpe, 0)
+		element := tc.memory.GetFromArray(a, tpe, index)
 
-	checkEntailed(t, tr, solver,
-		eq(mem.GetFromArray(a, tpe, index),
-			symbolic.NewIntConstant(0)),
-	)
+		tr, solver := newMemorySolver(t, tc.memory)
 
-	tr2, solver2 := newMemorySolver(t, clone)
-
-	checkEntailed(t, tr2, solver2,
-		eq(clone.GetFieldValue(p, tpe, 0),
-			symbolic.NewIntConstant(10)),
-	)
-
-	checkEntailed(t, tr2, solver2,
-		eq(clone.GetFromArray(a, tpe, index),
-			symbolic.NewIntConstant(20)),
-	)
+		checkEntailed(t, tr, solver, eq(field, symbolic.NewIntConstant(tc.field)))
+		checkEntailed(t, tr, solver, eq(element, symbolic.NewIntConstant(tc.array)))
+	}
 }
