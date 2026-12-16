@@ -26,10 +26,8 @@ func structOf(fieldTypes ...types.Type) *types.Struct {
 
 	return types.NewStruct(fields, nil)
 }
-func newMemorySolver(
-	t *testing.T,
-	mem *SymbolicMemory,
-) (*translator.Z3Translator, *z3.Solver) {
+
+func newMemorySolver(t *testing.T, mem Memory) (*translator.Z3Translator, *z3.Solver) {
 	t.Helper()
 
 	tr := translator.NewZ3Translator()
@@ -430,4 +428,49 @@ func TestFieldAliasing(t *testing.T) {
 	)
 
 	solver.Pop()
+}
+
+func TestMemoryClone(t *testing.T) {
+	mem := NewSymbolicMemory()
+	tpe := types.Typ[types.Int]
+
+	p := mem.Allocate(tpe)
+
+	a := mem.AllocateArray(
+		tpe, symbolic.NewIntConstant(5),
+	)
+	index := symbolic.NewIntConstant(0)
+
+	clone := mem.Clone()
+
+	clone.AssignField(
+		p, tpe, 0, symbolic.NewIntConstant(10),
+	)
+	clone.AssignToArray(
+		a, tpe, index, symbolic.NewIntConstant(20),
+	)
+
+	tr, solver := newMemorySolver(t, mem)
+
+	checkEntailed(t, tr, solver,
+		eq(mem.GetFieldValue(p, tpe, 0),
+			symbolic.NewIntConstant(0)),
+	)
+
+	checkEntailed(t, tr, solver,
+		eq(mem.GetFromArray(a, tpe, index),
+			symbolic.NewIntConstant(0)),
+	)
+
+	tr2, solver2 := newMemorySolver(t, clone)
+
+	checkEntailed(t, tr2, solver2,
+		eq(clone.GetFieldValue(p, tpe, 0),
+			symbolic.NewIntConstant(10)),
+	)
+
+	checkEntailed(t, tr2, solver2,
+		eq(clone.GetFromArray(a, tpe, index),
+			symbolic.NewIntConstant(20)),
+	)
 }

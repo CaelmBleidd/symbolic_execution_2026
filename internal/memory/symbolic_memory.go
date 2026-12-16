@@ -2,6 +2,7 @@ package memory
 
 import (
 	"go/types"
+	"maps"
 	"slices"
 
 	"symbolic-execution-course/internal/symbolic"
@@ -37,6 +38,9 @@ type Memory interface {
 	GetFromArray(ref *symbolic.Ref, elementType types.Type, index symbolic.SymbolicExpression) symbolic.SymbolicExpression
 
 	GetArrayLength(ref *symbolic.Ref) symbolic.SymbolicExpression
+
+	// branching
+	Clone() Memory
 }
 
 type SymbolicMemory struct {
@@ -182,4 +186,13 @@ func (mem *SymbolicMemory) addInputRefConstraint(ref symbolic.SymbolicExpression
 
 func (mem *SymbolicMemory) Constraints() []symbolic.SymbolicExpression {
 	return slices.Clone(mem.constraints)
+}
+
+func (mem *SymbolicMemory) Clone() Memory {
+	return &SymbolicMemory{
+		regions:     maps.Clone(mem.regions),
+		registry:    mem.registry,
+		nextID:      mem.nextID,
+		constraints: slices.Clone(mem.constraints),
+	}
 }
