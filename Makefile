@@ -3,7 +3,7 @@ GO ?= go
 CORE_PACKAGES := ./internal/... ./pkg/...
 ENTRY_PACKAGES := ./examples ./homework1 ./homework2 ./homework3 ./homework4 ./homework5 ./homework6
 
-.PHONY: all build test examples deps lint fmt coverage clean help
+.PHONY: all build test examples deps lint fmt coverage clean help hw5-coverage
 
 all: build test ## Сборка и тесты
 
@@ -36,3 +36,6 @@ clean: ## Очистка результатов сборки и покрытия
 
 help: ## Список команд
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z0-9_-]+:.*?## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+hw5-coverage: build
+	go run ./homework5 ./homework3/examples/test_functions.go
